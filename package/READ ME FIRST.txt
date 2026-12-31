@@ -1,0 +1,107 @@
+KIDSUI FOR THE ANBERNIC RG40XX (H AND V)
+A simple and safe game menu for kids. Built on NextUI v6.15.0. Free, not for sale.
+
+You need the Anbernic stock system on the first card. If muOS or another system
+is on it now, do part 1. If the original Anbernic card still works, skip to part 2.
+
+WHICH CARD IS WHICH
+TF1 = first slot, holds the system.     TF2 = second slot, holds KidsUI and games.
+Use two cards. Keep the muOS card aside untouched: it is your way back.
+
+
+PART 1 - PUT THE ANBERNIC SYSTEM BACK
+muOS lives on the card, not in the handheld, so there is nothing to uninstall.
+
+1. Shut the handheld down fully and take the cards out.
+2. Copy ROMs, BIOS files and saves off the muOS card(s) to your PC.
+3. Get the official firmware from https://anbernic.com/pages/system-update
+   Pick your exact model. H and V images are different.
+      RG40XX H:  V1.1.0-EN16GB-260521
+      RG40XX V:  V1.1.1-EN16GB-260521  (also listed as V1.1.1.0)
+   These were the newest listed on 25 December 2026. The 16GB image has no room
+   for games on TF1. That is fine, because games go on TF2.
+4. Unpack the download with 7-Zip until you have an .img file.
+5. Write the .img to a spare card (16 GB or larger) with balenaEtcher or Rufus.
+   THIS ERASES THE CARD. Check the drive size before you press Flash.
+   Windows may then offer to format some partitions. Always choose Cancel.
+6. Put only that card in TF1 and switch on. Leave TF2 empty. Give the first
+   start a few minutes. Check the picture, buttons and sound.
+7. IMPORTANT: in the stock system's settings, set the interface theme to
+   "old style". Not "MU style 1" and not "MU style 2". With a MU style the
+   handheld is likely to ignore KidsUI and open the Anbernic menu.
+8. Shut down.
+
+
+PART 2 - INSTALL KIDSUI
+1. TF1 card in the PC: open the partition called "NO NAME" (or "ROMS"). It has
+   a folder called "anbernic". Copy dmenu.bin from "TF1 card" to its top level.
+2. TF2 card: format it as FAT32 (MBR). Windows cannot do that above 32 GB, so
+   use Rufus ("Non bootable", FAT32) for larger cards.
+3. Copy everything inside "TF2 card" to the top level of it.
+   Do NOT unzip MinUI.zip.
+4. Add games to the matching folders under Roms. Keep the letters in brackets
+   in the folder names, for example (GBA). Empty systems stay hidden.
+   PlayStation games need a BIOS: Bios/PS/psxonpsp660.bin
+5. Put both cards in and switch on. It installs by itself.
+
+ALREADY RUNNING KIDSUI, OR MINUI? Save inside your games first. Then copy
+only MinUI.zip to the top level of the card with your Roms and switch on. The
+first start takes a few minutes. Games and in-game saves stay.
+Quit the game before switching off for the update.
+
+
+CHECK BEFORE YOU HAND IT OVER
+[ ] The home screen shows only systems and games. No Tools.
+[ ] MENU in a game shows only Continue and Quit.
+[ ] Save inside a game, quit, open it again: the save is there.
+[ ] POWER sleeps and wakes. Holding it switches off, and the game resumes.
+[ ] Sound, volume, and MENU + volume for brightness all work.
+[ ] One game per system starts, including PlayStation if you use it.
+
+
+WELCOME PAGES
+The first start shows three pages about the buttons. Adult mode can show them again
+with "Welcome at next start".
+
+
+COLOURS
+MENU on the game list opens the colour picker. Kids can use it too.
+
+
+ADULT MODE
+On the game list, hold L1 + R2 + SELECT + X together for one second.
+Enter the code: 1337. Up and down change a digit, left and right move, A confirms.
+- Lock now: back to kids mode. Sleep and switching off lock it too.
+- Kids mode: off keeps the handheld unlocked until you turn it on again.
+- Updates: looks for a newer KidsUI over Wi-Fi, and installs it if you agree.
+- Settings and Wi-Fi: NextUI's own settings. Wi-Fi is under Network.
+- Button test: press everything once. Hold any button for 3 seconds to leave.
+- Stick calibration: for a new or drifting stick.
+- Change code: do this if the kid knows about 1337.
+- Open Anbernic menu: restarts into it once.
+B goes to the game list with all normal options. MENU opens adult mode again.
+
+Forgot the code? Put the TF2 card in a PC and delete
+   .userdata/shared/kidsui-code.txt     (the code is 1337 again)
+
+
+UPDATES
+Updates are signed, and the handheld refuses anything else. To use another
+address than GitHub, for example a NAS, put it in this file on the TF2 card:
+   .userdata/shared/kidsui-update-url.txt     (such as http://192.168.1.10/kidsui)
+
+
+IF SOMETHING GOES WRONG
+- "INSERT GAMES CARD": the TF2 card is missing or cannot be read.
+- Anbernic menu appears: check the theme (part 1, step 7), and that dmenu.bin is
+  at the top level of the right partition.
+- Black screen on the stock card alone: wrong image for the model, or a bad
+  write. Flash again and check H or V.
+- Anything else: "nextui-h700.log" on the TF1 partition and the "logs" folder in
+  .userdata/h700 on TF2 show what happened.
+
+UNDO
+Delete dmenu.bin from TF1 for the plain Anbernic system, or put the muOS card
+back in TF1. The power-on picture stays KidsUI's until you write the Anbernic
+system again. A copy of the picture from before is on TF1, called
+bootlogo-before-kidsui.bmp.

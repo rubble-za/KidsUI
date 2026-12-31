@@ -1,0 +1,17 @@
+work/
+release/
+private/
+*.exe
+__pycache__/
+# kept private or no longer used
+HANDOVER.md
+CLAUDE.md
+LICENSING.md
+.claude/
+archive/
+wizard/
+KidsUI-Wizard.cmd
+app/Program.cs
+app/index.html
+test/test_kids.py
+test/test_adult.py

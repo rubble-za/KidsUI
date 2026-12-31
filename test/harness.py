@@ -1,0 +1,108 @@
+"""A pretend RG40XX V: two cards, the real start file, installer and ARM programs in emulation.
+Everything runs in its own process and mount space, so its power and kill commands cannot reach the computer."""
+from PIL import Image,ImageChops
+import os,sys,struct,subprocess,time,shutil,glob,zipfile
+T=os.path.dirname(os.path.abspath(__file__)); W=os.path.abspath(T+'/../work'); R=W+'/root64'; SHOTS=W+'/shots'; TMP=W+'/cards'
+for d in (SHOTS,TMP): os.makedirs(d,exist_ok=True)
+sh=lambda c,**k: subprocess.run(c,shell=True,capture_output=True,text=True,**k)
+def ok(c):
+    r=sh(c); assert r.returncode==0,(c,r.stderr); return r.stdout
+PKG=sorted(p for p in glob.glob(T+'/../release/KidsUI-0.*.zip') if tuple(map(int,p.split('-')[-2].split('.')))>=(0,3,0))[-1]
+def pkg(suffix,z=PKG):
+    z=zipfile.ZipFile(z); return z.read([n for n in z.namelist() if n.endswith(suffix)][0])
+OLD_LOGO=b'BM'+bytes(8)+struct.pack('<IIiiHHI',54,40,640,480,1,24,0)+bytes(20)+bytes([90,40,10])*(640*480) # what another system left there
+GAMES={'Game Boy (GB)':['Puzzle Pond.gb','Rocket Rabbit.gb'],'Super Nintendo Entertainment System (SFC)':['Star Farm.sfc']}
+class Card:
+    "a folder, mounted where the handheld mounts the card. The test computer's kernel may not have FAT32"
+    def __init__(s,name,mb=0): s.p=f'{TMP}/{name}'; shutil.rmtree(s.p,ignore_errors=True); os.makedirs(s.p)
+    def put(s,data,to):
+        f=s.p+'/'+to; os.makedirs(os.path.dirname(f),exist_ok=True); open(f,'wb').write(data if isinstance(data,bytes) else data.encode()); os.chmod(f,0o755)
+    def get(s,f): return open(s.p+'/'+f,'rb').read() if os.path.exists(s.p+'/'+f) else None
+    def has(s,f): return os.path.exists(s.p+'/'+f)
+def cards(games=True):
+    a,b=Card('tf1',300),Card('tf2',1000); a.put(pkg('TF1 card/dmenu.bin'),'dmenu.bin'); b.put(pkg('TF2 card/MinUI.zip'),'MinUI.zip')
+    if games: add_games(b)
+    return a,b
+def add_games(b):
+    subprocess.run(['python3',T+'/mkrom.py',TMP+'/rom'],check=True); rom=open(TMP+'/rom','rb').read()
+    for d,fs in GAMES.items():
+        for f in fs: b.put(rom,f'Roms/{d}/{f}')
+xv=None
+import atexit; atexit.register(lambda: xv and xv.kill())
+class Device:
+    "one power-on. The next one is a new Device with the same cards"
+    K=dict(UP=103,DOWN=108,LEFT=105,RIGHT=106,A=304,B=305,X=307,Y=306,START=311,SELECT=310,MENU=312,L1=308,R1=309,L2=314,R2=315,L3=313,PLUS=115,MINUS=114,POWER=116)
+    def __init__(s,tf1,tf2,battery=90,charging=False):
+        global xv
+        for d in glob.glob('/proc/[0-9]*'): # an earlier run that broke off
+            try: os.readlink(d+'/root')==R and os.kill(int(d[6:]),9)
+            except OSError: pass
+        if not xv or xv.poll() is not None: sh('pkill -f "Xvfb :78"'); xv=subprocess.Popen(['Xvfb',':78','-screen','0','640x480x24'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True); time.sleep(1)
+        for f in glob.glob(R+'/tmp/*')+glob.glob(R+'/run/*')+glob.glob(R+'/dev/shm/*')+glob.glob(R+'/dev/input/*')+glob.glob(R+'/dev/mmcblk*'): shutil.rmtree(f) if os.path.isdir(f) and not os.path.islink(f) else os.unlink(f)
+        B=R+'/sys/class/power_supply/axp2202-battery/'; open(B+'capacity','w').write(f'{battery}\n'); open(B+'status','w').write('Charging\n' if charging else 'Discharging\n')
+        for u in ('axp2202-usb',): os.makedirs(R+'/sys/class/power_supply/'+u,exist_ok=True); open(R+f'/sys/class/power_supply/{u}/online','w').write('1\n' if charging else '0\n')
+        for e in ('event0','event1','keymon'): os.mkfifo(f'{R}/dev/input/{e}')
+        s.fd={e:os.open(f'{R}/dev/input/{e}',os.O_RDWR|os.O_NONBLOCK) for e in ('event0','event1','keymon')}
+        os.makedirs(tf1.p+'-boot',exist_ok=True); boot=tf1.p+'-boot/bootlogo.bmp'
+        if not tf1.has('nextui-h700.log'): open(boot,'wb').write(OLD_LOGO)
+        s.cards=(tf1,tf2); second=f"mount --bind '{tf2.p}' cards/2; : > dev/mmcblk1p1;" if tf2 else ''
+        inner=f'''mount --make-rprivate /; mount --bind {R} {R}; cd {R}; mount -t proc proc proc; [ -e proc/sysrq-trigger ] && mount --bind /dev/null proc/sysrq-trigger
+mkdir -p cards/2; mount --bind '{tf1.p}' mnt/mmc; mount --bind '{tf1.p}-boot' cards/boot; {second} exec setpriv --bounding-set -sys_boot,-sys_rawio,-sys_module,-sys_time chroot {R} /bin/sh -c 'export PATH=/usr/bin:/bin:/usr/sbin:/sbin; /bin/sh /mnt/mmc/dmenu.bin; echo $? > /run/ended; kill -9 -1' '''
+        s.log=open(W+'/device.log','w'); s.p=subprocess.Popen(['unshare','--mount','--pid','--fork','--uts','--ipc','sh','-c',inner],stdout=s.log,stderr=s.log,env={'PATH':os.environ['PATH']})
+    @property
+    def on(s): return s.p.poll() is None
+    def procs(s):
+        "programs of the handheld by name -> pid on the computer"
+        o={}
+        for d in glob.glob('/proc/[0-9]*'):
+            try:
+                if os.readlink(d+'/root')!=R: continue
+                a=[x for x in open(d+'/cmdline').read().split('\0') if x]; 
+                for x in a[:3]:
+                    if x.endswith(('.elf','dmenu.bin','launch.sh','curl')): o[os.path.basename(x)]=int(d[6:]); break
+            except OSError: pass
+        return o
+    def running(s,n): return n in s.procs()
+    def has(s,f,n=2): return s.cards[n-1].has(f)
+    def tmp(s,f): return os.path.exists(f'{R}/tmp/{f}')
+    def ran(s,f): return open(f'{R}/run/{f}').read().split() if os.path.exists(f'{R}/run/{f}') else []
+    def until(s,f,sec=60,what=''):
+        e=time.time()+sec
+        while time.time()<e:
+            try:
+                if f(): return True
+            except (AssertionError,OSError): pass
+            time.sleep(.2)
+        s.shot('timeout'); raise Exception('timeout '+what+' '+str(s.on and s.procs()))
+    def ev(s,k,v,type=1):
+        code=s.K[k] if type==1 else k; os.write(s.fd['event0' if k=='POWER' else 'event1'],struct.pack('<qqHHi',0,0,type,code,v))
+    def volume_key(s,*ks):
+        "for the volume key program: hold all, let go"
+        for v in (1,0):
+            for k in ks: os.write(s.fd['keymon'],struct.pack('<qqHHi',0,0,1,s.K[k],v)); time.sleep(.15)
+        time.sleep(.5)
+    def axis(s,code,v): s.ev(code,v,3)
+    def tap(s,*ks,t=.7,hold=.3):
+        for k in ks: s.ev(k,1); time.sleep(.12 if k in ('MENU','SELECT') else hold); s.ev(k,0); time.sleep(t) # held longer, MENU and SELECT do something else
+    def combo(s,*ks,t=1.8):
+        for k in ks: s.ev(k,1)
+        time.sleep(t)
+        for k in ks: s.ev(k,0)
+        time.sleep(.8)
+    def same(s,a,b):
+        "allows for a slightly different shade of the selected line"
+        x,y=(Image.open(f'{SHOTS}/{n}.png').convert('RGB') for n in (a,b)); return max(m for _,m in ImageChops.difference(x,y).getextrema())<80
+    def shot(s,n): sh(f'DISPLAY=:78 import -window root {SHOTS}/{n}.png')
+    def settle(s,sec=60):
+        "wait for a steady picture that is not black"
+        e=time.time()+sec; last=None; same=0
+        while time.time()<e:
+            s.shot('now'); i=Image.open(SHOTS+'/now.png').convert('RGB'); x=i.tobytes()
+            same=same+1 if x==last and i.getextrema()!=((0,0),)*3 else 0
+            if same>=2: return
+            last=x; time.sleep(.7)
+        raise Exception('no steady picture')
+    def close(s):
+        if s.on: sh(f'pkill -9 -P {s.p.pid}'); s.p.kill() 
+        s.p.wait(); time.sleep(.5)
+        for f in s.fd.values(): os.close(f)

@@ -1,0 +1,27 @@
+LICENCES
+
+KidsUI is a modified NextUI v6.15.0. It is free of charge and may not be sold,
+alone or on a handheld. It is not made or endorsed by the NextUI team, Shaun
+Inman (MinUI) or Anbernic.
+
+NextUI      https://github.com/LoveRetro/NextUI
+            PolyForm Noncommercial 1.0.0, see NextUI LICENSE and NextUI NOTICE.
+            NextUI is a fork of MinUI by Shaun Inman.
+            Changed for KidsUI: the game list, the game menu, settings, input,
+            volume keys, sleep, and the start and install scripts and screens. Added: kids mode,
+            adult mode, button test, stick calibration and signed updates.
+Monocypher  https://github.com/LoupVaillant/Monocypher
+            BSD 2-clause or CC0. Checks the signature on updates.
+
+EMULATORS, unchanged from the NextUI release
+fceumm        GPL 2             https://github.com/libretro/libretro-fceumm
+gambatte      GPL 2             https://github.com/libretro/gambatte-libretro
+gpSP          GPL 2             https://github.com/libretro/gpsp
+PCSX ReARMed  GPL 2             https://github.com/libretro/pcsx_rearmed
+PicoDrive     non-commercial    https://github.com/irixxxx/picodrive
+Snes9x        non-commercial    https://github.com/libretro/snes9x
+NextUI's build files name the exact versions and patches:
+https://github.com/LoveRetro/NextUI/tree/v6.15.0/workspace/h700/cores
+
+Other programs in the package, such as curl and unzip, come from the NextUI
+release and keep their own licences.

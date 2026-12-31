@@ -1,0 +1,11 @@
+# docker compose run --rm kidsui            opens a shell in the project
+# docker compose run --rm kidsui ./build.sh
+services:
+  kidsui:
+    build: .
+    volumes:
+      - .:/kidsui
+    # Only the handheld tests need this: they mount folders and switch on ARM emulation. Building works without it.
+    privileged: true
+    stdin_open: true
+    tty: true

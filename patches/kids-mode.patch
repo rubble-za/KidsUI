@@ -1,0 +1,940 @@
+diff --git a/skeleton/SYSTEM/h700/paks/MinUI.pak/launch.sh b/skeleton/SYSTEM/h700/paks/MinUI.pak/launch.sh
+index 192e686..9e77395 100755
+--- a/skeleton/SYSTEM/h700/paks/MinUI.pak/launch.sh
++++ b/skeleton/SYSTEM/h700/paks/MinUI.pak/launch.sh
+@@ -8,6 +8,37 @@ export PLATFORM="h700"
+ h700_mount_sdcard
+ 
+ export SDCARD_PATH="$COMPAT_SDCARD_PATH"
++
++stop_ring() {
++	RING="$(cat /tmp/kidsui-ring.pid 2>/dev/null)"
++	[ -n "$RING" ] && grep -qs fbsplash "/proc/$RING/cmdline" && kill -9 "$RING" 2>/dev/null
++	rm -f /tmp/kidsui-ring.pid
++}
++
++# KidsUI: always start locked, and open the Anbernic menu once if adult mode asked for it
++rm -f /tmp/kidsui-adult /tmp/kidsui-tries
++KIDS_SHARED="$SDCARD_PATH/.userdata/shared"
++ANBERNIC_ONCE="$KIDS_SHARED/open-anbernic-once"
++if [ -f "$ANBERNIC_ONCE" ]; then
++	rm -f "$ANBERNIC_ONCE"
++	sync
++	if [ ! -f "$ANBERNIC_ONCE" ] && [ -x /mnt/vendor/bin/dmenu.bin ]; then
++		stop_ring
++		exec /mnt/vendor/bin/dmenu.bin
++	fi
++fi
++# kids mode is on and the welcome pages show after the first start, later updates leave the choice alone
++if [ ! -f "$KIDS_SHARED/kidsui-version" ]; then
++	mkdir -p "$KIDS_SHARED"
++	echo 1 > "$KIDS_SHARED/enable-kids-mode"
++	echo 1 > "$KIDS_SHARED/kidsui-welcome"
++fi
++rm -f /tmp/kidsui-welcome
++[ -f "$KIDS_SHARED/kidsui-welcome" ] && echo 1 > /tmp/kidsui-welcome
++cp "$SDCARD_PATH/.system/kidsui-version" "$KIDS_SHARED/kidsui-version" 2>/dev/null
++# left over from KidsUI 0.2 and older
++[ -d "$SDCARD_PATH/.system/rg35xxplus" ] && rm -rf "$SDCARD_PATH/.system/rg35xxplus" &
++rm -f "$SDCARD_PATH/kidsui-update.part"
+ export BIOS_PATH="$SDCARD_PATH/Bios"
+ export ROMS_PATH="$SDCARD_PATH/Roms"
+ export SAVES_PATH="$SDCARD_PATH/Saves"
+@@ -50,6 +81,7 @@ mkdir -p "$LOGS_PATH"
+ mkdir -p "$HOOKS_PATH"
+ mkdir -p "$SHARED_USERDATA_PATH/.minui"
+ echo "launch: starting $(date)" > "$LAUNCH_LOG"
++"$SYSTEM_PATH/bin/kidsui-bootlogo.sh" > "$LOGS_PATH/bootlogo.txt" 2>&1 &
+ 
+ . "$SYSTEM_PATH/bin/h700-device.sh"
+ h700_export_device
+@@ -130,9 +162,31 @@ parse_hook_cmd() {
+ 
+ #######################################
+ 
++# the ring of the start picture
++stop_ring
+ # kill show2.elf if running
+ killall -9 show2.elf > /dev/null 2>&1 || true
+ 
++# KidsUI: tools open in adult mode only. Sleep locks again, also while a tool is open: NextUI pauses
++# keymon.elf for as long as it sleeps, so that is the sign. The tool is closed after waking up.
++kids_asleep() { grep -qs "(keymon.elf) T" /proc/[0-9]*/stat; }
++# -9: SDL turns the ordinary signal into "switch the handheld off"
++kids_guard() {
++	while sleep 1; do
++		kids_asleep || continue
++		rm -f /tmp/kidsui-adult
++		while kids_asleep; do sleep 1; done
++		TOOLS=
++		for proc in /proc/[0-9]*; do
++			case "$(readlink "$proc/exe") $(readlink "$proc/cwd")/" in
++				*/Tools/*) TOOLS="$TOOLS ${proc#/proc/}" ;;
++			esac
++		done
++		# all at once, because this guard is stopped as soon as the tool's own script ends
++		[ -n "$TOOLS" ] && kill -9 $TOOLS 2>/dev/null
++	done
++}
++
+ EXEC_PATH="/tmp/nextui_exec"
+ NEXT_PATH="/tmp/next"
+ touch "$EXEC_PATH" && sync
+@@ -148,7 +202,12 @@ while [ -f "$EXEC_PATH" ]; do
+ 		CMD="$(cat "$NEXT_PATH")"
+ 		parse_hook_cmd "$CMD"
+ 		"$SYSTEM_PATH/bin/run_hooks.sh" pre-launch.d
++		GUARD=
++		case "$CMD" in
++			*/Tools/*) if [ -f "$KIDS_SHARED/enable-kids-mode" ]; then kids_guard & GUARD=$!; fi ;;
++		esac
+ 		eval "$CMD"
++		[ -n "$GUARD" ] && kill "$GUARD" 2>/dev/null
+ 		"$SYSTEM_PATH/bin/run_hooks.sh" post-launch.d
+ 		rm -f "$NEXT_PATH"
+ 		# reset to performance when exiting, UI will reset to auto if needed
+diff --git a/workspace/all/common/api.c b/workspace/all/common/api.c
+index e107225..2558b4e 100644
+--- a/workspace/all/common/api.c
++++ b/workspace/all/common/api.c
+@@ -18,6 +18,7 @@
+ #include <time.h>
+ 
+ #include "utils.h"
++#include "kids.h"
+ #include "config.h"
+ 
+ #include <pthread.h>
+@@ -4211,18 +4212,19 @@ void PWR_update(int *_dirty, int *_show_setting, PWR_callback_t before_sleep, PW
+ 	}
+ 
+ 	int was_dirty = dirty; // dirty list (not including settings/battery)
++	int colortemp_pressed = PAD_isPressed(BTN_MOD_COLORTEMP) && !Kids_isLocked();
+ 
+ 	// TODO: only delay hiding setting changes if that setting didn't require a modifier button be held, otherwise release as soon as modifier is released
+ 
+ 	int delay_settings = BTN_MOD_BRIGHTNESS == BTN_MENU; // when both volume and brighness require a modifier hide settings as soon as it is released
+ #define SETTING_DELAY 500
+-	if (show_setting && (now - setting_shown_at >= SETTING_DELAY || !delay_settings) && !PAD_isPressed(BTN_MOD_VOLUME) && !PAD_isPressed(BTN_MOD_BRIGHTNESS) && !PAD_isPressed(BTN_MOD_COLORTEMP))
++	if (show_setting && (now - setting_shown_at >= SETTING_DELAY || !delay_settings) && !PAD_isPressed(BTN_MOD_VOLUME) && !PAD_isPressed(BTN_MOD_BRIGHTNESS) && !colortemp_pressed)
+ 	{
+ 		show_setting = 0;
+ 		dirty = 1;
+ 	}
+ 
+-	if (!show_setting && !PAD_isPressed(BTN_MOD_VOLUME) && !PAD_isPressed(BTN_MOD_BRIGHTNESS) && !PAD_isPressed(BTN_MOD_COLORTEMP))
++	if (!show_setting && !PAD_isPressed(BTN_MOD_VOLUME) && !PAD_isPressed(BTN_MOD_BRIGHTNESS) && !colortemp_pressed)
+ 	{
+ 		mod_unpressed_at = now; // this feels backwards but is correct
+ 	}
+@@ -4230,7 +4232,7 @@ void PWR_update(int *_dirty, int *_show_setting, PWR_callback_t before_sleep, PW
+ #define MOD_DELAY 250
+ 	if (
+ 		(
+-			(PAD_isPressed(BTN_MOD_VOLUME) || PAD_isPressed(BTN_MOD_BRIGHTNESS) || PAD_isPressed(BTN_MOD_COLORTEMP)) &&
++			(PAD_isPressed(BTN_MOD_VOLUME) || PAD_isPressed(BTN_MOD_BRIGHTNESS) || colortemp_pressed) &&
+ 			(!delay_settings || now - mod_unpressed_at >= MOD_DELAY)) ||
+ 		((!BTN_MOD_VOLUME || !BTN_MOD_BRIGHTNESS || !BTN_MOD_COLORTEMP) && (PAD_justRepeated(BTN_MOD_PLUS) || PAD_justRepeated(BTN_MOD_MINUS))))
+ 	{
+@@ -4239,7 +4241,7 @@ void PWR_update(int *_dirty, int *_show_setting, PWR_callback_t before_sleep, PW
+ 		{
+ 			show_setting = 1;
+ 		}
+-		else if (PAD_isPressed(BTN_MOD_COLORTEMP))
++		else if (colortemp_pressed)
+ 		{
+ 			show_setting = 3;
+ 		}
+@@ -4452,6 +4454,7 @@ static void PWR_waitForWake(void)
+ void PWR_sleep(void)
+ {
+ 	LOG_info("Entering hybrid sleep\n");
++	Kids_lock();
+ 
+ 	system("gametimectl.elf stop_all");
+ 
+diff --git a/workspace/all/common/defines.h b/workspace/all/common/defines.h
+index 2b71ce5..de0ae95 100644
+--- a/workspace/all/common/defines.h
++++ b/workspace/all/common/defines.h
+@@ -24,6 +24,7 @@
+ #define TOOLS_PATH SDCARD_PATH "/Tools/" PLATFORM
+ #define RECENT_PATH SHARED_USERDATA_PATH "/.minui/recent.txt"
+ #define SIMPLE_MODE_PATH SHARED_USERDATA_PATH "/enable-simple-mode"
++#define KIDS_MODE_PATH SHARED_USERDATA_PATH "/enable-kids-mode"
+ #define AUTO_RESUME_PATH SHARED_USERDATA_PATH "/.minui/auto_resume.txt"
+ #define AUTO_RESUME_SLOT 9
+ #define GAME_SWITCHER_PERSIST_PATH SHARED_USERDATA_PATH "/.minui/game_switcher.txt"
+diff --git a/workspace/all/minarch/ma_frontend_opts.c b/workspace/all/minarch/ma_frontend_opts.c
+index 3c786b9..61b22ad 100644
+--- a/workspace/all/minarch/ma_frontend_opts.c
++++ b/workspace/all/minarch/ma_frontend_opts.c
+@@ -403,9 +403,10 @@ int OptionShortcuts_openMenu(MenuList* list, int i) {
+ 	if (OptionShortcuts_menu.items==NULL) {
+ 		// TODO: where do I free this? I guess I don't :sweat_smile:
+ 		OptionShortcuts_menu.items = calloc(SHORTCUT_COUNT+1, sizeof(MenuItem));
+-		for (int j=0; config.shortcuts[j].name; j++) {
++		for (int j=0,k=0; config.shortcuts[j].name; j++) {
++			if (j==SHORTCUT_SAVE_STATE || j==SHORTCUT_LOAD_STATE || j==SHORTCUT_SAVE_QUIT || j==SHORTCUT_GAMESWITCHER) continue; // no save states in KidsUI
+ 			ButtonMapping* button = &config.shortcuts[j];
+-			MenuItem* item = &OptionShortcuts_menu.items[j];
++			MenuItem* item = &OptionShortcuts_menu.items[k++];
+ 			item->id = j;
+ 			item->name = button->name;
+ 			item->desc = NULL;
+@@ -416,9 +417,10 @@ int OptionShortcuts_openMenu(MenuList* list, int i) {
+ 	}
+ 	else {
+ 		// update values
+-		for (int j=0; config.shortcuts[j].name; j++) {
++		for (int j=0,k=0; config.shortcuts[j].name; j++) {
++			if (j==SHORTCUT_SAVE_STATE || j==SHORTCUT_LOAD_STATE || j==SHORTCUT_SAVE_QUIT || j==SHORTCUT_GAMESWITCHER) continue; // no save states in KidsUI
+ 			ButtonMapping* button = &config.shortcuts[j];
+-			MenuItem* item = &OptionShortcuts_menu.items[j];
++			MenuItem* item = &OptionShortcuts_menu.items[k++];
+ 			item->value = button->local + 1;
+ 			if (button->mod) item->value += LOCAL_BUTTON_COUNT;
+ 		}
+diff --git a/workspace/all/minarch/ma_input.c b/workspace/all/minarch/ma_input.c
+index 3233b21..299e146 100644
+--- a/workspace/all/minarch/ma_input.c
++++ b/workspace/all/minarch/ma_input.c
+@@ -27,16 +27,6 @@ void input_poll_callback(void) {
+ 	if (PAD_isPressed(BTN_MENU) && (PAD_isPressed(BTN_PLUS) || PAD_isPressed(BTN_MINUS))) {
+ 		ignore_menu = 1;
+ 	}
+-	if (PAD_isPressed(BTN_MENU) && PAD_isPressed(BTN_SELECT)) {
+-		ignore_menu = 1;
+-		newScreenshot = 1;
+-		quit = 1;
+-		Menu_saveState();
+-		putFile(GAME_SWITCHER_PERSIST_PATH, game.path + strlen(SDCARD_PATH));
+-		GFX_clear(screen);
+-
+-	}
+-
+ 	if (PAD_justPressed(BTN_POWER)) {
+ 
+ 	}
+@@ -46,7 +36,8 @@ void input_poll_callback(void) {
+ 
+ 	static int toggled_ff_on = 0; // this logic only works because TOGGLE_FF is before HOLD_FF in the menu...
+ 	rewind_pressed = 0;
+-	for (int i=0; i<SHORTCUT_COUNT; i++) {
++	for (int i=0; i<SHORTCUT_COUNT && !kids_mode; i++) {
++		if (i==SHORTCUT_SAVE_STATE || i==SHORTCUT_LOAD_STATE || i==SHORTCUT_SAVE_QUIT || i==SHORTCUT_GAMESWITCHER) continue; // no save states in KidsUI
+ 		ButtonMapping* mapping = &config.shortcuts[i];
+ 		int btn = 1 << mapping->local;
+ 		if (btn==BTN_NONE) continue; // not bound
+diff --git a/workspace/all/minarch/ma_internal.h b/workspace/all/minarch/ma_internal.h
+index b296776..8a066ee 100644
+--- a/workspace/all/minarch/ma_internal.h
++++ b/workspace/all/minarch/ma_internal.h
+@@ -111,6 +111,8 @@ extern int shader_reset_suppressed;
+ 
+ extern char* scaling_labels[];
+ extern int simple_mode;
++extern int kids_mode; // only Continue and Quit in the menu, no shortcuts
++extern int kids_relocked; // sleep ended adult mode, close any open menu
+ extern int resampling_quality;
+ extern int screen_sharpness;
+ extern int cfg_screenx;
+diff --git a/workspace/all/minarch/ma_menu.c b/workspace/all/minarch/ma_menu.c
+index 85ca434..4e8eaab 100644
+--- a/workspace/all/minarch/ma_menu.c
++++ b/workspace/all/minarch/ma_menu.c
+@@ -22,6 +22,7 @@
+ #include "ma_video.h"
+ #include "ma_frontend_opts.h"
+ #include "ma_menu.h"
++#include "kids.h"
+ 
+ ///////////////////////////////
+ 
+@@ -230,6 +231,7 @@ void Menu_beforeSleep() {
+ void Menu_afterSleep() {
+ 	unlink(AUTO_RESUME_PATH);
+ 	setOverclock(overclock);
++	if (!kids_mode && Kids_isLocked()) kids_mode = simple_mode = kids_relocked = 1;
+ }
+ 
+ 
+@@ -947,7 +949,7 @@ static int OptionAchievements_openMenu(MenuList* list, int i) {
+ static MenuList options_menu = {
+ 	.type = MENU_LIST,
+ 	.items = (MenuItem[]) {
+-		{"Frontend", "NextUI (" BUILD_DATE " " BUILD_HASH ")",.on_confirm=OptionFrontend_openMenu},
++		{"Frontend", "KidsUI " KIDSUI_VERSION,.on_confirm=OptionFrontend_openMenu},
+ 		{"Emulator",.on_confirm=OptionEmulator_openMenu},
+ 		{"Shaders",.on_confirm=OptionShaders_openMenu},
+ 		{"Cheats",.on_confirm=OptionCheats_openMenu},
+@@ -1208,6 +1210,7 @@ int Menu_options(MenuList* list) {
+ 		}
+ 		
+ 		if (!defer_menu) PWR_update(&dirty, &show_settings, Menu_beforeSleep, Menu_afterSleep);
++		if (kids_relocked) break;
+ 		
+ 		if (defer_menu && PAD_justReleased(BTN_MENU)) defer_menu = false;
+ 		
+@@ -1760,6 +1763,74 @@ void Menu_loadState(void) {
+ 	}
+ }
+ 
++static int Menu_isVisible(int item) {
++	if (item==ITEM_SAVE || item==ITEM_LOAD) return 0; // KidsUI has no save states, only saves inside the game
++	return !kids_mode || item==ITEM_CONT || item==ITEM_QUIT;
++}
++
++// kids mode: remind the player to save in the game before quitting
++// "Keep playing" is selected first so mashing A never quits the game
++// returns 1 to quit, 0 to go back to the menu
++static int Menu_confirm(char* title, char* message, char* yes) {
++	char* items[] = {"Keep playing", yes};
++	int selected = 0;
++	int confirmed = 0;
++	int show_setting = 0;
++	int dirty = 1;
++
++	PAD_reset();
++	while (show_menu) { // hdmimon() clears show_menu
++		GFX_startFrame();
++		uint32_t now = SDL_GetTicks();
++		PAD_poll();
++
++		if (PAD_justPressed(BTN_UP) || PAD_justPressed(BTN_DOWN)) {
++			selected = !selected;
++			dirty = 1;
++		}
++
++		if (PAD_justPressed(BTN_B) || (BTN_WAKE!=BTN_MENU && PAD_tappedMenu(now))) break;
++		if (PAD_justPressed(BTN_A)) {
++			confirmed = selected;
++			if (!confirmed) show_menu = 0; // straight back into the game
++			break;
++		}
++
++		PWR_update(&dirty, &show_setting, Menu_beforeSleep, Menu_afterSleep);
++		if (kids_relocked) break;
++
++		if (dirty) {
++			GFX_clear(screen);
++			GFX_drawOnLayer(menu.bitmap,0,0,DEVICE_WIDTH,DEVICE_HEIGHT,0.2f,1,0); // darker, for readability
++			GFX_blitHardwareGroup(screen, show_setting);
++
++			int cy = screen->h / 2;
++			GFX_blitMessage(font.large, title, screen, &(SDL_Rect){0,cy-SCALE1(82),screen->w,SCALE1(24)});
++			GFX_blitMessage(font.medium, message, screen, &(SDL_Rect){0,cy-SCALE1(54),screen->w,SCALE1(48)});
++
++			for (int i=0; i<2; i++) {
++				int oy = cy + SCALE1(8 + (i * PILL_SIZE));
++				SDL_Surface* text = TTF_RenderUTF8_Blended(font.large, items[i], i==selected?uintToColour(THEME_COLOR5_255):COLOR_WHITE);
++				int ow = text->w + SCALE1(BUTTON_PADDING*2);
++				if (i==selected) GFX_blitPillDark(ASSET_WHITE_PILL, screen, &(SDL_Rect){(screen->w-ow)/2,oy,ow,SCALE1(PILL_SIZE)});
++				SDL_BlitSurface(text, NULL, screen, &(SDL_Rect){(screen->w-text->w)/2,oy+SCALE1(4)});
++				SDL_FreeSurface(text);
++			}
++
++			if (show_setting && !GetHDMI()) GFX_blitHardwareHints(screen, show_setting);
++			else GFX_blitButtonGroup((char*[]){ BTN_SLEEP==BTN_POWER?"POWER":"MENU","SLEEP", NULL }, 0, screen, 0);
++			GFX_blitButtonGroup((char*[]){ "B","BACK", "A","OKAY", NULL }, 1, screen, 1);
++
++			GFX_flip(screen);
++			dirty = 0;
++		}
++		else GFX_delay();
++		hdmimon();
++	}
++	PAD_reset();
++	return confirmed;
++}
++
+ void Menu_loop(void) {
+ 
+ 	int cw, ch;
+@@ -1817,6 +1888,9 @@ void Menu_loop(void) {
+ 		sprintf(disc_name, "Disc %i", menu.disc+1);
+ 	}
+ 		
++	int visible_count = 0;
++	for (int i=0; i<MENU_ITEM_COUNT; i++) visible_count += Menu_isVisible(i);
++
+ 	int selected = 0; // resets every launch
+ 	Menu_initState();
+ 	
+@@ -1829,6 +1903,7 @@ void Menu_loop(void) {
+ 
+ 	//set vid.blit to null for menu drawing no need for blitrender drawing
+ 	GFX_clearShaders();
++	kids_relocked = 0;
+ 	while (show_menu) {
+ 
+ 		GFX_startFrame();
+@@ -1837,13 +1912,17 @@ void Menu_loop(void) {
+ 		PAD_poll();
+ 		
+ 		if (PAD_justPressed(BTN_UP)) {
+-			selected -= 1;
+-			if (selected<0) selected += MENU_ITEM_COUNT;
++			do {
++				selected -= 1;
++				if (selected<0) selected += MENU_ITEM_COUNT;
++			} while (!Menu_isVisible(selected));
+ 			dirty = 1;
+ 		}
+ 		else if (PAD_justPressed(BTN_DOWN)) {
+-			selected += 1;
+-			if (selected>=MENU_ITEM_COUNT) selected -= MENU_ITEM_COUNT;
++			do {
++				selected += 1;
++				if (selected>=MENU_ITEM_COUNT) selected -= MENU_ITEM_COUNT;
++			} while (!Menu_isVisible(selected));
+ 			dirty = 1;
+ 		}
+ 		else if (PAD_justPressed(BTN_LEFT)) {
+@@ -1932,6 +2011,11 @@ void Menu_loop(void) {
+ 				}
+ 				break;
+ 				case ITEM_QUIT:
++					if (Kids_isOn() && !Menu_confirm("Did you save your game?", "Save inside the game first,\nor you could lose your progress!", "Quit game")) {
++						selected = ITEM_CONT;
++						dirty = 1;
++						break;
++					}
+ 					status = STATUS_QUIT;
+ 					show_menu = 0;
+ 					quit = 1; // TODO: tmp?
+@@ -1941,6 +2025,7 @@ void Menu_loop(void) {
+ 		}
+ 
+ 		PWR_update(&dirty, &show_setting, Menu_beforeSleep, Menu_afterSleep);
++		if (kids_relocked) show_menu = 0;
+ 		if(dirty) {
+ 			GFX_clear(screen);
+ 
+@@ -1975,12 +2060,14 @@ void Menu_loop(void) {
+ 			SDL_FreeSurface(text);
+ 			
+ 			if (show_setting && !GetHDMI()) GFX_blitHardwareHints(screen, show_setting);
++			else if (Kids_isAdult()) Kids_blitLabel(screen); // in place of the sleep hint
+ 			else GFX_blitButtonGroup((char*[]){ BTN_SLEEP==BTN_POWER?"POWER":"MENU","SLEEP", NULL }, 0, screen, 0);
+ 			GFX_blitButtonGroup((char*[]){ "B","BACK", "A","OKAY", NULL }, 1, screen, 1);
+ 			
+ 			// list
+-			oy = (((DEVICE_HEIGHT / FIXED_SCALE) - PADDING * 2) - (MENU_ITEM_COUNT * PILL_SIZE)) / 2;
+-			for (int i=0; i<MENU_ITEM_COUNT; i++) {
++			oy = (((DEVICE_HEIGHT / FIXED_SCALE) - PADDING * 2) - (visible_count * PILL_SIZE)) / 2;
++			for (int i=0,row=0; i<MENU_ITEM_COUNT; i++) {
++				if (!Menu_isVisible(i)) continue;
+ 				char* item = menu.items[i];
+ 				SDL_Color text_color = COLOR_WHITE;
+ 				
+@@ -2009,7 +2096,7 @@ void Menu_loop(void) {
+ 					// pill
+ 					GFX_blitPillDark(ASSET_WHITE_PILL, screen, &(SDL_Rect){
+ 						SCALE1(PADDING),
+-						SCALE1(oy + PADDING + (i * PILL_SIZE)),
++						SCALE1(oy + PADDING + (row * PILL_SIZE)),
+ 						ow,
+ 						SCALE1(PILL_SIZE)
+ 					});
+@@ -2020,9 +2107,10 @@ void Menu_loop(void) {
+ 				text = TTF_RenderUTF8_Blended(font.large, item, text_color);
+ 				SDL_BlitSurface(text, NULL, screen, &(SDL_Rect){
+ 					SCALE1(PADDING + BUTTON_PADDING),
+-					SCALE1(oy + PADDING + (i * PILL_SIZE) + 4)
++					SCALE1(oy + PADDING + (row * PILL_SIZE) + 4)
+ 				});
+ 				SDL_FreeSurface(text);
++				row += 1;
+ 			}
+ 			
+ 			// slot preview
+diff --git a/workspace/all/minarch/minarch.c b/workspace/all/minarch/minarch.c
+index 82b5d4c..c4b6287 100644
+--- a/workspace/all/minarch/minarch.c
++++ b/workspace/all/minarch/minarch.c
+@@ -10,6 +10,7 @@
+ #include "ra_integration.h"
+ 
+ #include "ma_internal.h"
++#include "kids.h"
+ #include "ma_cheats.h"
+ #include "ma_audio.h"
+ #include "ma_input.h"
+@@ -30,6 +31,8 @@ int quit = 0;
+ int newScreenshot = 0;
+ int show_menu = 0;
+ int simple_mode = 0;
++int kids_mode = 0;
++int kids_relocked = 0;
+ enum retro_pixel_format fmt = RETRO_PIXEL_FORMAT_XRGB8888;
+ 
+ // default frontend options
+@@ -187,7 +190,8 @@ int main(int argc , char* argv[]) {
+ 	Game_open(rom_path); // nes tries to load gamegenie setting before this returns ffs
+ 	if (!game.is_open) goto finish;
+ 	
+-	simple_mode = exists(SIMPLE_MODE_PATH);
++	kids_mode = Kids_isLocked();
++	simple_mode = kids_mode || exists(SIMPLE_MODE_PATH);
+ 	
+ 	// restore options
+ 	Config_load(); // before init?
+diff --git a/workspace/all/nextui/nextui.c b/workspace/all/nextui/nextui.c
+index 90c5673..2d0482e 100644
+--- a/workspace/all/nextui/nextui.c
++++ b/workspace/all/nextui/nextui.c
+@@ -10,6 +10,7 @@
+ #include "defines.h"
+ #include "api.h"
+ #include "utils.h"
++#include "kids.h"
+ #include "config.h"
+ #include <sys/resource.h>
+ #include <pthread.h>
+@@ -463,6 +464,7 @@ static int can_resume = 0;
+ static int should_resume = 0; // set to 1 on BTN_RESUME but only if can_resume==1
+ static int has_preview = 0;
+ static int simple_mode = 0;
++static int kids_mode = 0; // no Tools, no quick menu, no game switcher, no save state resume
+ static int switcher_selected = 0;
+ static char slot_path[256];
+ static char preview_path[256];
+@@ -1130,6 +1132,7 @@ static void readyResumePath(char* rom_path, int type) {
+ 	char* tmp;
+ 	can_resume = 0;
+ 	has_preview = 0;
++	return; // KidsUI has no save states: an old one would undo newer in-game saves
+ 	char path[256];
+ 	strcpy(path, rom_path);
+ 
+@@ -2245,6 +2248,8 @@ void cleanupImageLoaderPool() {
+ }
+ ///////////////////////////////////////
+ 
++#include "kids_menu.c"
++
+ int main (int argc, char *argv[]) {
+ 	// LOG_info("time from launch to:\n");
+ 	// unsigned long main_begin = SDL_GetTicks();
+@@ -2252,7 +2257,9 @@ int main (int argc, char *argv[]) {
+ 
+ 	if (autoResume()) return 0; // nothing to do
+ 
+-	simple_mode = exists(SIMPLE_MODE_PATH);
++	kids_mode = Kids_isLocked();
++	int adult_mode = Kids_isAdult();
++	simple_mode = kids_mode || exists(SIMPLE_MODE_PATH);
+ 
+ 	LOG_info("NextUI\n");
+ 	InitSettings();
+@@ -2286,6 +2293,8 @@ int main (int argc, char *argv[]) {
+ 		currentScreen = SCREEN_GAMESWITCHER;
+ 	}
+ 
++	if (kids_mode) currentScreen = SCREEN_GAMELIST;
++
+ 	// add a nice fade into the game switcher
+ 	if(currentScreen == SCREEN_GAMESWITCHER)
+ 		lastScreen = SCREEN_GAME;
+@@ -2323,6 +2332,11 @@ int main (int argc, char *argv[]) {
+ 	static int globallpillW = 0;
+ 	SDL_UnlockMutex(animMutex);
+ 
++	if (exists(KIDS_WELCOME_NOW) && Kids_hasWelcome()) {
++		Kids_welcome(screen);
++		dirty = 1;
++	}
++
+ 	//LOG_info("Start time time %ims\n",SDL_GetTicks());
+ 	while (!quit) {
+ 		GFX_startFrame();
+@@ -2335,6 +2349,20 @@ int main (int argc, char *argv[]) {
+ 
+ 		PWR_update(&dirty, &show_setting, NULL, NULL);
+ 
++		int kids_colours_only = kids_mode && currentScreen==SCREEN_GAMELIST && PAD_tappedMenu(now);
++		if (kids_colours_only || Kids_combo(now) || (adult_mode && currentScreen==SCREEN_GAMELIST && PAD_tappedMenu(now))) {
++			GFX_clearLayers(LAYER_ALL);
++			if (kids_colours_only) Kids_pickColour(screen);
++			else if (Kids_open(screen)) break; // a tool was chosen, launch.sh opens it
++			PAD_reset();
++			GFX_clearLayers(LAYER_ALL);
++			lastScreen = SCREEN_OFF;
++			currentScreen = SCREEN_GAMELIST;
++			folderbgchanged = 1;
++			dirty = 1;
++		}
++		if (kids_mode!=Kids_isLocked() || adult_mode!=Kids_isAdult()) break; // launch.sh starts the list again in its new state
++
+ 		// user-assignable buttons, handled before the per-screen input so they work
+ 		// from the game list, the game switcher and the quick menu alike.
+ 		// skipped while the brightness/volume overlay owns input, same as L1/R1 below.
+@@ -2494,7 +2522,7 @@ int main (int argc, char *argv[]) {
+ 			}
+ 		}
+ 		else {
+-			if (PAD_tappedMenu(now)) {
++			if (!kids_mode && !adult_mode && PAD_tappedMenu(now)) {
+ 				currentScreen = SCREEN_QUICKMENU;
+ 				qm_col = 0;
+ 				qm_row = 0;
+@@ -2504,7 +2532,7 @@ int main (int argc, char *argv[]) {
+ 				folderbgchanged = 1; // The background painting code is a clusterfuck, just force a repaint here
+ 				if (!HAS_POWER_BUTTON && !simple_mode) PWR_enableSleep();
+ 			}
+-			else if (PAD_tappedSelect(now)) {
++			else if (!kids_mode && PAD_tappedSelect(now)) {
+ 				currentScreen = SCREEN_GAMESWITCHER;
+ 				switcher_selected = 0;
+ 				dirty = 1;
+@@ -3049,6 +3077,8 @@ int main (int argc, char *argv[]) {
+ 
+ 				// buttons
+ 				if (show_setting && !GetHDMI()) GFX_blitHardwareHints(screen, show_setting);
++				else if (adult_mode) GFX_blitButtonGroup((char*[]){ "MENU","ADULT MODE", NULL }, 0, screen, 0);
++				else if (kids_mode) GFX_blitButtonGroup((char*[]){ "MENU","COLOURS", NULL }, 0, screen, 0);
+ 				else if (can_resume) GFX_blitButtonGroup((char*[]){ "X","RESUME",  NULL }, 0, screen, 0);
+ 				else GFX_blitButtonGroup((char*[]){
+ 					BTN_SLEEP==BTN_POWER?"POWER":"MENU",
+diff --git a/workspace/all/settings/menu.cpp b/workspace/all/settings/menu.cpp
+index b17a0ca..27f6a16 100644
+--- a/workspace/all/settings/menu.cpp
++++ b/workspace/all/settings/menu.cpp
+@@ -166,7 +166,7 @@ void MenuItem::initSelection()
+                     }
+                     else
+                     {
+-                        LOG_warn("Cant initialize selection for %s from unknown type %s\n", this->getLabel(), v.type().name());
++                        LOG_warn("Cant initialize selection for %s from unknown type %s\n", this->getLabel().c_str(), v.type().name());
+                         // assert(false);
+                     }
+                 }
+@@ -174,7 +174,7 @@ void MenuItem::initSelection()
+             catch (...)
+             {
+                 // bad any cast
+-                LOG_warn("Bad any cast for %s\n", this->getLabel());
++                LOG_warn("Bad any cast for %s\n", this->getLabel().c_str());
+             }
+             // this sadly doesnt work with std::any
+             // auto it = std::find(values.cbegin(), values.cend(), on_get());
+diff --git a/workspace/all/settings/settings.cpp b/workspace/all/settings/settings.cpp
+index f9f7404..81fbad5 100644
+--- a/workspace/all/settings/settings.cpp
++++ b/workspace/all/settings/settings.cpp
+@@ -681,18 +681,12 @@ int main(int argc, char *argv[])
+             { return std::string(TIME_getCurrentTimezone()); }, [](const std::any &value)
+             { TIME_setCurrentTimezone(std::any_cast<std::string>(value).c_str()); },
+             []() { TIME_setCurrentTimezone("Asia/Shanghai");}}, // default from Stock
+-            new MenuItem{ListItemType::Generic, "Save format", "The save format to use.\nMinUI: Game.gba.sav, Retroarch: Game.srm, Generic: Game.sav",
++            new MenuItem{ListItemType::Generic, "Save format", "The save format to use.\nStandard: Game.gba.sav, Retroarch: Game.srm, Generic: Game.sav",
+             {(int)SAVE_FORMAT_SAV, (int)SAVE_FORMAT_SRM, (int)SAVE_FORMAT_SRM_UNCOMPRESSED, (int)SAVE_FORMAT_GEN},
+-            {"MinUI (default)", "Retroarch (compressed)", "Retroarch (uncompressed)", "Generic"}, []() -> std::any
++            {"Standard", "Retroarch (compressed)", "Retroarch (uncompressed)", "Generic"}, []() -> std::any
+             { return CFG_getSaveFormat(); }, [](const std::any &value)
+             { CFG_setSaveFormat(std::any_cast<int>(value)); },
+             []() { CFG_setSaveFormat(CFG_DEFAULT_SAVEFORMAT);}},
+-            new MenuItem{ListItemType::Generic, "Save state format", "The save state format to use. MinUI: Game.st0, \nRetroarch-ish: Game.state.0, Retroarch: Game.state0",
+-            {(int)STATE_FORMAT_SAV, (int)STATE_FORMAT_SRM_EXTRADOT, (int)STATE_FORMAT_SRM_UNCOMRESSED_EXTRADOT, (int)STATE_FORMAT_SRM, (int)STATE_FORMAT_SRM_UNCOMRESSED},
+-            {"MinUI (default)", "Retroarch-ish (compressed)", "Retroarch-ish (uncompressed)", "Retroarch (compressed)", "Retroarch (uncompressed)"}, []() -> std::any
+-            { return CFG_getStateFormat(); }, [](const std::any &value)
+-            { CFG_setStateFormat(std::any_cast<int>(value)); },
+-            []() { CFG_setStateFormat(CFG_DEFAULT_STATEFORMAT);}},
+             new MenuItem{ListItemType::Generic, "Use extracted file name", "Use the extracted file name instead of the archive name.\nOnly applies to cores that do not handle archives natively", {false, true}, on_off,
+             []() -> std::any{ return CFG_getUseExtractedFileName(); },
+             [](const std::any &value){ CFG_setUseExtractedFileName(std::any_cast<bool>(value)); },
+@@ -854,14 +848,6 @@ int main(int argc, char *argv[])
+ 
+         auto notificationsMenu = new MenuList(MenuItemType::Fixed, "Notifications",
+         {
+-            new MenuItem{ListItemType::Generic, "Save states", "Show notification when saving game state", {false, true}, on_off,
+-            []() -> std::any { return CFG_getNotifyManualSave(); },
+-            [](const std::any &value) { CFG_setNotifyManualSave(std::any_cast<bool>(value)); },
+-            []() { CFG_setNotifyManualSave(CFG_DEFAULT_NOTIFY_MANUAL_SAVE);}},
+-            new MenuItem{ListItemType::Generic, "Load states", "Show notification when loading game state", {false, true}, on_off,
+-            []() -> std::any { return CFG_getNotifyLoad(); },
+-            [](const std::any &value) { CFG_setNotifyLoad(std::any_cast<bool>(value)); },
+-            []() { CFG_setNotifyLoad(CFG_DEFAULT_NOTIFY_LOAD);}},
+             new MenuItem{ListItemType::Generic, "Screenshots", "Show notification when taking a screenshot", {false, true}, on_off,
+             []() -> std::any { return CFG_getNotifyScreenshot(); },
+             [](const std::any &value) { CFG_setNotifyScreenshot(std::any_cast<bool>(value)); },
+@@ -1094,7 +1080,7 @@ int main(int argc, char *argv[])
+ 
+         auto minarchMenu = new MenuList(MenuItemType::List, "In-Game",
+         {
+-            new MenuItem{ListItemType::Generic, "Notifications", "Save state notifications", {}, {}, nullptr, nullptr, DeferToSubmenu, notificationsMenu},
++            new MenuItem{ListItemType::Generic, "Notifications", "Screenshot, volume and brightness messages", {}, {}, nullptr, nullptr, DeferToSubmenu, notificationsMenu},
+             new MenuItem{ListItemType::Generic, "RetroAchievements", "Achievement tracking settings", {}, {}, nullptr, nullptr, DeferToSubmenu, retroAchievementsMenu},
+         });
+ 
+@@ -1113,14 +1099,13 @@ int main(int argc, char *argv[])
+ 
+         auto aboutMenu = new MenuList(MenuItemType::Fixed, "About",
+         {
+-            new StaticMenuItem{ListItemType::Generic, "NextUI version", "",
+-            []() -> std::any {
+-                std::ifstream t(ROOT_SYSTEM_PATH "/version.txt");
+-                std::stringstream buffer;
+-                buffer << t.rdbuf();
+-                return buffer.str();
+-            }},
+-            new StaticMenuItem{ListItemType::Generic, "Platform", "",
++            new StaticMenuItem{ListItemType::Generic, "KidsUI", "A simple and safe game menu for kids",
++            []() -> std::any { return std::string(KIDSUI_VERSION); }},
++            new StaticMenuItem{ListItemType::Generic, "Built on", "NextUI by the NextUI team, from MinUI by Shaun Inman",
++            []() -> std::any { return std::string("NextUI " BUILD_DATE); }},
++            new StaticMenuItem{ListItemType::Generic, "Licence", "PolyForm Noncommercial 1.0.0. Free to share, not to sell",
++            []() -> std::any { return std::string("Non-commercial"); }},
++            new StaticMenuItem{ListItemType::Generic, "Device", "",
+             []() -> std::any {
+                 return std::string(PLAT_getModel()); }
+             },
+@@ -1130,9 +1115,6 @@ int main(int argc, char *argv[])
+                 PLAT_getOsVersionInfo(osver, 128);
+                 return std::string(osver); }
+             },
+-            new StaticMenuItem{ListItemType::Generic, "Busybox version", "",
+-            [&]() -> std::any { return bbver; }
+-            },
+         });
+ 
+         MenuList *buttonMenu = buildFnButtonMenu(); // nullptr if this device has none
+@@ -1150,7 +1132,7 @@ int main(int argc, char *argv[])
+         if(buttonMenu)
+             mainItems.push_back(new MenuItem{ListItemType::Generic, "Assignments", "Customize button assignments", {}, {}, nullptr, nullptr, DeferToSubmenu, buttonMenu});
+ 
+-        mainItems.push_back(new MenuItem{ListItemType::Generic, "In-Game", "In-game settings for MinArch", {}, {}, nullptr, nullptr, DeferToSubmenu, minarchMenu});
++        mainItems.push_back(new MenuItem{ListItemType::Generic, "In-Game", "Messages shown during a game", {}, {}, nullptr, nullptr, DeferToSubmenu, minarchMenu});
+ 
+         if(deviceInfo.hasWifi())
+             mainItems.push_back(new MenuItem{ListItemType::Generic, "Network", "", {}, {}, nullptr, nullptr, DeferToSubmenu, new Wifi::Menu(appQuit, ctx.dirty)});
+diff --git a/workspace/h700/boot/boot.sh b/workspace/h700/boot/boot.sh
+index 287d957..c27f508 100755
+--- a/workspace/h700/boot/boot.sh
++++ b/workspace/h700/boot/boot.sh
+@@ -58,10 +58,27 @@ load_common() {
+ 	. /tmp/nextui-h700/shim-common.sh
+ }
+ 
++stop_ring() {
++	RING="$(cat /tmp/kidsui-ring.pid 2>/dev/null)"
++	[ -n "$RING" ] && grep -qs fbsplash "/proc/$RING/cmdline" && kill -9 "$RING" 2>/dev/null
++	rm -f /tmp/kidsui-ring.pid
++}
++
+ show_splash() {
+ 	extract_payload || return 0
+ 	[ -x /tmp/nextui-h700-fbsplash ] || return 0
+-	/tmp/nextui-h700-fbsplash "$1" >/dev/null 2>&1 || true
++	stop_ring
++	case "$1" in
++		card|missing|stock)
++			/tmp/nextui-h700-fbsplash "/tmp/nextui-h700/$1.rgb" >/dev/null 2>&1
++			sleep 4 # Anbernic's menu covers it after this
++			;;
++		*)
++			# keeps running until launch.sh opens the game list
++			/tmp/nextui-h700-fbsplash "/tmp/nextui-h700/$1.rgb" /tmp/nextui-h700/ring.bin >/dev/null 2>&1 &
++			echo $! > /tmp/kidsui-ring.pid
++			;;
++	esac
+ }
+ 
+ find_unzip() {
+@@ -82,6 +99,7 @@ find_unzip() {
+ 
+ fallback_stock() {
+ 	raw_log "falling back to stock frontend"
++	stop_ring
+ 	if [ -x /mnt/vendor/bin/dmenu.bin ]; then
+ 		exec /mnt/vendor/bin/dmenu.bin
+ 	fi
+@@ -89,13 +107,24 @@ fallback_stock() {
+ }
+ 
+ if ! load_common; then
+-	show_splash "NEXTUI INSTALL MISSING"
++	show_splash missing
+ 	fallback_stock
+ fi
+ 
+ if [ -f /mnt/vendor/muos1.ini ] || [ -f /mnt/vendor/muos2.ini ]; then
+ 	shim_log "stockmod muOS override is present; NextUI requires the stock boot target"
+-	show_splash "STOCK TARGET REQUIRED"
++	show_splash stock
++fi
++
++show_splash start
++
++# KidsUI: with everything on the first card, that card also takes the place of the second
++if [ -d "$TF1_PATH/.system/$PLATFORM" ] || [ -f "$TF1_PATH/MinUI.zip" ]; then
++	shim_log "one-card setup"
++	mountpoint -q "$TF2_PATH" && umount "$TF2_PATH" 2>/dev/null
++	[ -L "$TF2_PATH" ] && rm -f "$TF2_PATH"
++	mkdir -p "$TF2_PATH"
++	mountpoint -q "$TF2_PATH" || mount --bind "$TF1_PATH" "$TF2_PATH"
+ fi
+ 
+ if ! mount_tf2 "$TF2_PATH"; then
+@@ -104,15 +133,16 @@ fi
+ 
+ if ! mount_tf2 "$TF2_PATH"; then
+ 	shim_log "TF2 mount failed"
+-	show_splash "INSERT NEXTUI TF2 CARD"
++	show_splash card
+ 	fallback_stock
+ fi
+ 
+ ensure_compat_path "$TF2_PATH" "$COMPAT_PATH"
+ 
++[ -d "$SYSTEM_PATH" ] && WHAT=update || WHAT=install
+ if [ -f "$UPDATE_PATH" ]; then
+ 	shim_log "install/update zip detected"
+-	show_splash "INSTALLING NEXTUI"
++	show_splash $WHAT
+ 	if [ ! -x "$TF2_PATH/.tmp_update/$PLATFORM.sh" ]; then
+ 		UNZIP_CMD=$(find_unzip)
+ 		if [ -z "$UNZIP_CMD" ]; then
+@@ -127,10 +157,10 @@ if [ -f "$UPDATE_PATH" ]; then
+ fi
+ 
+ if [ -x "$TF2_PATH/.tmp_update/$PLATFORM.sh" ] && { [ -f "$UPDATE_PATH" ] || has_pakz; }; then
+-	show_splash "INSTALLING NEXTUI"
++	show_splash $WHAT
+ 	"$TF2_PATH/.tmp_update/$PLATFORM.sh" >> "$LOG_PATH" 2>&1
+ elif [ -x "$SYSTEM_PATH/bin/install.sh" ] && [ -f "$UPDATE_PATH" ]; then
+-	show_splash "UPDATING NEXTUI"
++	show_splash update
+ 	"$SYSTEM_PATH/bin/install.sh" >> "$LOG_PATH" 2>&1
+ fi
+ 
+@@ -139,5 +169,5 @@ if [ -x "$SYSTEM_PATH/paks/MinUI.pak/launch.sh" ]; then
+ fi
+ 
+ shim_log "NextUI launch script missing"
+-show_splash "NEXTUI INSTALL MISSING"
++show_splash missing
+ fallback_stock
+diff --git a/workspace/h700/install/boot.sh b/workspace/h700/install/boot.sh
+index 510d6be..ad3b40d 100755
+--- a/workspace/h700/install/boot.sh
++++ b/workspace/h700/install/boot.sh
+@@ -27,9 +27,7 @@ echo "install: starting $(date)" > "$INSTALL_LOG"
+ 
+ # Installation splash
+ shim_log "Installing..."
+-if [ -x ./show2.elf ]; then
+-	./show2.elf --mode=daemon --image="logo.png" --text="Installing..." --logoheight=128 --progress=-1 >/dev/null 2>&1 &
+-fi
++# KidsUI: the start file already shows the picture and the running ring
+ 
+ h700_prepare_install
+ 
+@@ -59,9 +57,9 @@ done
+ # install/update
+ if [ -f "$UPDATE_PATH" ]; then
+ 	if [ -d "$SYSTEM_PATH/$PLATFORM" ]; then
+-		echo "TEXT:Updating NextUI" > /tmp/show2.fifo 2>/dev/null || true
++		echo "TEXT:Updating KidsUI" > /tmp/show2.fifo 2>/dev/null || true
+ 	else
+-		echo "TEXT:Installing NextUI" > /tmp/show2.fifo 2>/dev/null || true
++		echo "TEXT:Installing KidsUI" > /tmp/show2.fifo 2>/dev/null || true
+ 	fi
+ 
+ 	# clean replacement for core paths
+diff --git a/workspace/h700/keymon/keymon.c b/workspace/h700/keymon/keymon.c
+index ff50de9..919d606 100644
+--- a/workspace/h700/keymon/keymon.c
++++ b/workspace/h700/keymon/keymon.c
+@@ -42,6 +42,11 @@ static uint32_t now_ms(void) {
+ 	return tod.tv_sec * 1000 + tod.tv_usec / 1000;
+ }
+ 
++// KidsUI: SELECT + volume changes the colour temperature only while kids mode is unlocked or off
++static int kids_locked(void) {
++	return access("/mnt/SDCARD/.userdata/shared/enable-kids-mode", F_OK)==0 && access("/tmp/kidsui-adult", F_OK)!=0;
++}
++
+ static void adjust_up(int menu_pressed, int select_pressed) {
+ 	uint32_t val;
+ 
+@@ -150,13 +155,13 @@ int main(int argc, char *argv[]) {
+ 		}
+ 
+ 		if (up_just_pressed || (up_pressed && now >= up_repeat_at)) {
+-			adjust_up(menu_pressed, select_pressed);
++			adjust_up(menu_pressed, select_pressed && !kids_locked());
+ 			if (up_just_pressed) up_just_pressed = 0;
+ 			else up_repeat_at += 100;
+ 		}
+ 
+ 		if (down_just_pressed || (down_pressed && now >= down_repeat_at)) {
+-			adjust_down(menu_pressed, select_pressed);
++			adjust_down(menu_pressed, select_pressed && !kids_locked());
+ 			if (down_just_pressed) down_just_pressed = 0;
+ 			else down_repeat_at += 100;
+ 		}
+diff --git a/workspace/h700/platform/platform.c b/workspace/h700/platform/platform.c
+index 8278a9a..e1fa832 100644
+--- a/workspace/h700/platform/platform.c
++++ b/workspace/h700/platform/platform.c
+@@ -65,6 +65,8 @@ struct input_event {
+ 	int32_t value;
+ };
+ 
++#include "kids.h"
++
+ static int input_fds[H700_INPUT_COUNT];
+ static uint32_t last_input_scan = 0;
+ 
+@@ -308,6 +310,7 @@ void PLAT_initInput(void) {
+         }
+     }
+ 	scan_evdev_inputs();
++	Kids_openInput(input_fds, H700_INPUT_COUNT);
+ }
+ 
+ void PLAT_quitInput(void) {
+@@ -417,7 +420,7 @@ static void poll_evdev_input(uint32_t tick) {
+ 			int pressed = 0;
+ 			int id = -1;
+ 			int code = event.code;
+-			int value = event.value;
++			int value = Kids_input(event.type, code, event.value);
+ 
+ 			if (event.type == EV_KEY) {
+ 				if (value > 1)
+@@ -434,22 +437,20 @@ static void poll_evdev_input(uint32_t tick) {
+ 					apply_hat_axis(BTN_ID_DPAD_LEFT, BTN_ID_DPAD_RIGHT, value, tick);
+ 					continue;
+ 				}
+-				else if (code == RAW_LSX) {
+-					pad.laxis.x = (value * 32767) / 4096;
++				else if (code == RAW_LSX || code == RAW_LSY) {
++					int x, y;
++					Kids_stick(0, &x, &y);
++					pad.laxis.x = (x * 32767) / 4096;
++					pad.laxis.y = (y * 32767) / 4096;
+ 					PAD_setAnalog(BTN_ID_ANALOG_LEFT, BTN_ID_ANALOG_RIGHT, pad.laxis.x, tick + PAD_REPEAT_DELAY);
+-					continue;
+-				}
+-				else if (code == RAW_LSY) {
+-					pad.laxis.y = (value * 32767) / 4096;
+ 					PAD_setAnalog(BTN_ID_ANALOG_UP, BTN_ID_ANALOG_DOWN, pad.laxis.y, tick + PAD_REPEAT_DELAY);
+ 					continue;
+ 				}
+-				else if (code == RAW_RSX) {
+-					pad.raxis.x = (value * 32767) / 4096;
+-					continue;
+-				}
+-				else if (code == RAW_RSY) {
+-					pad.raxis.y = (value * 32767) / 4096;
++				else if (code == RAW_RSX || code == RAW_RSY) {
++					int x, y;
++					Kids_stick(2, &x, &y);
++					pad.raxis.x = (x * 32767) / 4096;
++					pad.raxis.y = (y * 32767) / 4096;
+ 					continue;
+ 				}
+ 			}
