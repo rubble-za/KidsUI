@@ -42,7 +42,7 @@ jobs:
           mkdir -p t/release t/work/n; cp release/KidsUI-*.zip t/release/; cp -r private t/; cp -r work/n/splash t/work/n/
       - name: The versions before, for the upgrade tests
         run: |
-          for v in 0.3.1 0.3.2; do
+          for v in 0.3.1 0.3.2 0.3.3; do
             curl -fsSL -o t/release/KidsUI-$v-RG40XX.zip https://github.com/rubble-za/KidsUI/releases/download/v$v/KidsUI-$v-RG40XX.zip
           done
       - uses: actions/upload-artifact@v4

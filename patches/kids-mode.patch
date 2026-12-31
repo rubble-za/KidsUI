@@ -136,7 +136,7 @@ index 192e686..1efe658 100755
  		rm -f "$NEXT_PATH"
  		# reset to performance when exiting, UI will reset to auto if needed
 diff --git a/workspace/all/common/api.c b/workspace/all/common/api.c
-index e107225..8f2d020 100644
+index e107225..2892167 100644
 --- a/workspace/all/common/api.c
 +++ b/workspace/all/common/api.c
 @@ -18,6 +18,7 @@
@@ -147,7 +147,31 @@ index e107225..8f2d020 100644
  #include "config.h"
  
  #include <pthread.h>
-@@ -4211,18 +4212,19 @@ void PWR_update(int *_dirty, int *_show_setting, PWR_callback_t before_sleep, PW
+@@ -70,6 +71,7 @@ int lights_initialized = 0;
+ LightSettings lightsDefault[MAX_LIGHTS];
+ LightSettings lightsOff[MAX_LIGHTS];
+ LightSettings lightsCharging[MAX_LIGHTS];
++LightSettings lightsFull[MAX_LIGHTS]; // KidsUI
+ LightSettings lightsLowBattery[MAX_LIGHTS];
+ LightSettings lightsCriticalBattery[MAX_LIGHTS];
+ LightSettings lightsSleep[MAX_LIGHTS];
+@@ -188,6 +190,7 @@ static struct PWR_Context
+ 	pthread_t battery_pt;
+ 	SDL_atomic_t is_charging;
+ 	SDL_atomic_t is_usb_connected;
++	SDL_atomic_t is_plugged_in; // KidsUI
+ 	SDL_atomic_t charge;
+ 
+ 	SDL_atomic_t is_online;
+@@ -4060,6 +4063,7 @@ static void PWR_updateBatteryStatus(void)
+ 	SDL_AtomicSet(&pwr.is_charging, is_charging);
+ 	SDL_AtomicSet(&pwr.charge, charge);
+ 	SDL_AtomicSet(&pwr.is_usb_connected, PLAT_isUSBConnected());
++	SDL_AtomicSet(&pwr.is_plugged_in, PLAT_isPluggedIn());
+ 
+ 	// this is technically redundant, but PWR_update() might not always be called to conserve battery and cycles
+ 	LEDS_applyRules();
+@@ -4211,18 +4215,19 @@ void PWR_update(int *_dirty, int *_show_setting, PWR_callback_t before_sleep, PW
  	}
  
  	int was_dirty = dirty; // dirty list (not including settings/battery)
@@ -169,7 +193,7 @@ index e107225..8f2d020 100644
  	{
  		mod_unpressed_at = now; // this feels backwards but is correct
  	}
-@@ -4230,7 +4232,7 @@ void PWR_update(int *_dirty, int *_show_setting, PWR_callback_t before_sleep, PW
+@@ -4230,7 +4235,7 @@ void PWR_update(int *_dirty, int *_show_setting, PWR_callback_t before_sleep, PW
  #define MOD_DELAY 250
  	if (
  		(
@@ -178,7 +202,7 @@ index e107225..8f2d020 100644
  			(!delay_settings || now - mod_unpressed_at >= MOD_DELAY)) ||
  		((!BTN_MOD_VOLUME || !BTN_MOD_BRIGHTNESS || !BTN_MOD_COLORTEMP) && (PAD_justRepeated(BTN_MOD_PLUS) || PAD_justRepeated(BTN_MOD_MINUS))))
  	{
-@@ -4239,7 +4241,7 @@ void PWR_update(int *_dirty, int *_show_setting, PWR_callback_t before_sleep, PW
+@@ -4239,7 +4244,7 @@ void PWR_update(int *_dirty, int *_show_setting, PWR_callback_t before_sleep, PW
  		{
  			show_setting = 1;
  		}
@@ -187,7 +211,17 @@ index e107225..8f2d020 100644
  		{
  			show_setting = 3;
  		}
-@@ -4452,6 +4454,7 @@ static void PWR_waitForWake(void)
+@@ -4421,7 +4426,8 @@ static void PWR_waitForWake(void)
+ 			SDL_Delay(200);
+ 			if (SDL_GetTicks() - sleep_ticks >= sleepDelay)
+ 			{ // increased to two minutes
+-				if (SDL_AtomicGet(&pwr.is_charging) ||
++				// KidsUI: also when full, deep sleep cuts the power of the stick light
++				if (SDL_AtomicGet(&pwr.is_charging) || SDL_AtomicGet(&pwr.is_plugged_in) ||
+ 					(CFG_getKeepAwakeWhenUSB() && SDL_AtomicGet(&pwr.is_usb_connected)))
+ 				{
+ 					sleep_ticks += 60000; // check again in a minute
+@@ -4452,6 +4458,7 @@ static void PWR_waitForWake(void)
  void PWR_sleep(void)
  {
  	LOG_info("Entering hybrid sleep\n");
@@ -195,7 +229,32 @@ index e107225..8f2d020 100644
  
  	system("gametimectl.elf stop_all");
  
-@@ -4705,27 +4708,20 @@ void LEDS_initLeds()
+@@ -4595,6 +4602,9 @@ void LEDS_setProfile(int profile)
+ 		case LIGHT_PROFILE_CHARGING:
+ 			new_lights = lightsCharging;
+ 			break;
++		case LIGHT_PROFILE_FULL:
++			new_lights = lightsFull;
++			break;
+ 		case LIGHT_PROFILE_SLEEP:
+ 			new_lights = lightsSleep;
+ 			break;
+@@ -4630,9 +4640,11 @@ void LEDS_applyRules()
+ 	// of LightProfile enum.
+ 	// e.g.
+ 	// - if charging and low battery, charging takes priority
+-	if (pwr.initialized && SDL_AtomicGet(&pwr.is_charging)) {
+-		//LOG_info("LEDS_applyRules: charging\n");
+-		LEDS_setProfile(LIGHT_PROFILE_CHARGING);
++	// KidsUI: plugged in pulses until the battery is full. The chip can stop reporting a time to full a little below 100
++	if (pwr.initialized && (SDL_AtomicGet(&pwr.is_charging) || SDL_AtomicGet(&pwr.is_plugged_in))) {
++		int charge = SDL_AtomicGet(&pwr.charge);
++		int full = charge >= 100 || (charge >= 95 && !SDL_AtomicGet(&pwr.is_charging));
++		LEDS_setProfile(full ? LIGHT_PROFILE_FULL : LIGHT_PROFILE_CHARGING);
+ 	}
+ 	// - if critical battery, critical battery takes priority over everything
+ 	else if (pwr.initialized && SDL_AtomicGet(&pwr.charge) < PWR_LOW_CHARGE) {
+@@ -4705,27 +4717,25 @@ void LEDS_initLeds()
  		lightsOff[i].inbrightness = 0;
  
  		// LIGHT_PROFILE_LOW_BATTERY
@@ -214,12 +273,16 @@ index e107225..8f2d020 100644
  
  		// LIGHT_PROFILE_CHARGING
  		lightsCharging[i] = lightsDefault[i];
--		lightsCharging[i].effect = 2; // breathe
-+		lightsCharging[i].effect = 4; // static
+ 		lightsCharging[i].effect = 2; // breathe
++		lightsCharging[i].speed = 2500; // KidsUI: the middle one of the light's three speeds
  		lightsCharging[i].color1 = 0x00FF00;
 +		lightsCharging[i].brightness = lightsCharging[i].inbrightness = 60; // KidsUI: shows whatever LedControl was set to
  		lightsCharging[i].cycles = -1; // infinite	
  
++		// KidsUI, LIGHT_PROFILE_FULL
++		lightsFull[i] = lightsCharging[i];
++		lightsFull[i].effect = 4; // static
++
  		// LIGHT_PROFILE_SLEEP
 -		lightsSleep[i] = lightsDefault[i];
 -		lightsSleep[i].effect = 2; // breathe
@@ -228,6 +291,26 @@ index e107225..8f2d020 100644
  
  		// LIGHT_PROFILE_AMBIENT
  		// just to have sensible defaults, will be updated by GFX_setAmbientColor
+diff --git a/workspace/all/common/api.h b/workspace/all/common/api.h
+index e7b5d68..358d4e9 100644
+--- a/workspace/all/common/api.h
++++ b/workspace/all/common/api.h
+@@ -598,6 +598,7 @@ enum LightProfile {
+ 	LIGHT_PROFILE_CHARGING = 4, // derived from default
+ 	LIGHT_PROFILE_SLEEP = 5, // sleep mode
+ 	LIGHT_PROFILE_AMBIENT = 6, // ambient mode
++	LIGHT_PROFILE_FULL = 7, // KidsUI: plugged in and full
+ 	LIGHT_PROFILE_COUNT
+ };
+ 
+@@ -740,6 +741,7 @@ int PLAT_supportsOverscan(void);
+ #define PWR_LOW_CHARGE 10
+ void PLAT_getBatteryStatus(int* is_charging, int* charge); // 0,1 and 0,10,20,40,60,80,100
+ void PLAT_getBatteryStatusFine(int* is_charging, int* charge); // 0,1 and 0-100
++int PLAT_isPluggedIn(void); // KidsUI: 1 while a charger is plugged in
+ int PLAT_isUSBConnected(void); // 1 if the device is configured as a USB gadget on a host, else 0
+ void PLAT_enableBacklight(int enable);
+ int PLAT_supportsDeepSleep(void);
 diff --git a/workspace/all/common/defines.h b/workspace/all/common/defines.h
 index 2b71ce5..de0ae95 100644
 --- a/workspace/all/common/defines.h
@@ -1264,10 +1347,33 @@ index ff50de9..919d606 100644
  			else down_repeat_at += 100;
  		}
 diff --git a/workspace/h700/platform/led.c b/workspace/h700/platform/led.c
-index c01f1df..17a3c05 100644
+index c01f1df..89e7b1e 100644
 --- a/workspace/h700/platform/led.c
 +++ b/workspace/h700/platform/led.c
-@@ -323,9 +323,9 @@ const char *PLAT_getLedEffectName(int effect_id) {
+@@ -30,6 +30,11 @@
+ #include <sys/file.h>
+ #include <string.h>
+ 
++// KidsUI: our compiler's headers say B115200 is 115200, which is only right for glibc 2.42 and newer. The older one on
++// the handheld refuses that and leaves the port at the wrong speed, so the light sees noise. This is the kernel's value
++#undef B115200
++#define B115200 0010002
++
+ // H700_LED_TTY / H700_MCU_PWR live in platform.c: detect_device() probes for
+ // them, and it runs before this file is included.
+ 
+@@ -250,8 +255,8 @@ static void LED_openPort(void) {
+ 		return;
+ 	}
+ 	cfmakeraw(&tio);
+-	cfsetispeed(&tio, B115200);
+-	cfsetospeed(&tio, B115200);
++	if (cfsetispeed(&tio, B115200) < 0 || cfsetospeed(&tio, B115200) < 0)
++		LOG_error("LED: speed refused: %s\n", strerror(errno));
+ 	tio.c_cflag |= CLOCAL | CREAD | CS8;
+ 	tio.c_cflag &= ~(PARENB | CSTOPB | CRTSCTS);
+ 	if (tcsetattr(fd, TCSANOW, &tio) < 0) {
+@@ -323,9 +328,9 @@ const char *PLAT_getLedEffectName(int effect_id) {
  void PLAT_initDefaultLeds(void) {
  	detect_device();
  	if (dev_num_leds > 0)
@@ -1280,7 +1386,7 @@ index c01f1df..17a3c05 100644
  
  void PLAT_initLeds(LightSettings *lights) {
 diff --git a/workspace/h700/platform/platform.c b/workspace/h700/platform/platform.c
-index 8278a9a..66006d0 100644
+index 8278a9a..be6074f 100644
 --- a/workspace/h700/platform/platform.c
 +++ b/workspace/h700/platform/platform.c
 @@ -65,6 +65,8 @@ struct input_event {
@@ -1345,3 +1451,16 @@ index 8278a9a..66006d0 100644
  					continue;
  				}
  			}
+@@ -658,6 +660,12 @@ void PLAT_getBatteryStatusFine(int *is_charging, int *charge)
+ 	}
+ }
+ 
++// KidsUI: 1 while a charger is plugged in, also when the battery is full
++int PLAT_isPluggedIn(void)
++{
++	return getInt("/sys/class/power_supply/axp2202-usb/online") == 1;
++}
++
+ int PLAT_isUSBConnected(void)
+ {
+ 	// The UDC (USB Device Controller) reports "configured" once a host has

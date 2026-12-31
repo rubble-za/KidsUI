@@ -155,7 +155,7 @@ def layouts():
         d.combo(*COMBO); code(d,'2468'); check('the parent\'s own code still works',d.tmp('kidsui-adult')); d.close(); d=boot(a,b); check('and it starts again',True); d.close()
     new=zipfile.ZipFile(io.BytesIO(pkg('TF2 card/MinUI.zip'))); version=new.read('.system/kidsui-version')
     check('NextUI\'s button test is not in the package',not any(n.startswith('Tools/h700/Input.pak') for n in new.namelist()))
-    for v in ('0.3.1','0.3.2'):
+    for v in ('0.3.1','0.3.2','0.3.3'):
         older=T+f'/../release/KidsUI-{v}-RG40XX.zip'
         if not os.path.exists(older) or os.path.realpath(older)==os.path.realpath(PKG): continue
         a,b=cards(); a.put(pkg('TF1 card/dmenu.bin',older),'dmenu.bin'); zipfile.ZipFile(io.BytesIO(pkg('TF2 card/MinUI.zip',older))).extractall(b.p); sh(f'chmod -R a+x {b.p}/.system {b.p}/Tools')
@@ -177,15 +177,18 @@ def wifi():
     check('the saved network is kept',b.get(conf)==net)
 def lights():
     a,b=cards(); d=boot(a,b); dark=lambda: d.light() is not None and (not d.light()[1] or d.light()[2]==(0,0,0))
-    green=lambda: d.light() is not None and d.light()[0]==1 and d.light()[1]>0 and d.light()[2]==(0,255,0)
+    shows=lambda m: d.light() is not None and d.light()[0]==m and d.light()[1]>0 and d.light()[2]==(0,255,0); pulse=lambda: shows(3); solid=lambda: shows(1)
     def becomes(f):
         try: d.until(f,20,'light'); return True
         except Exception as e: print(e,d.light()); return False
-    check('the stick is dark after a fresh start',becomes(dark) and not d.lit)
+    check('the stick is dark after a fresh start',becomes(dark) and not d.lit); check('our programs talk to the light at its speed',d.speed_ok())
+    d.charge(True); check('plugged in while running it pulses green',becomes(pulse)); d.charge(True,0); time.sleep(7); check('also before the chip reports a time to full',pulse())
+    d.charge(True,0,100); check('steady green when full',becomes(solid)); seen=[]; d.nap(lambda: (time.sleep(6),seen.append(solid()))); check('full and asleep too',seen==[True])
+    d.charge(False,capacity=80); check('dark when unplugged',becomes(dark)); time.sleep(6); d.lit=False
     d.nap(); in_list(d); check('and in sleep',not d.lit)
     unlock(d); row(d,'tools'); pick(d,tools().index('Clock')); d.until(lambda: d.running('clock.elf') and not d.running('settings.elf'),30,'clock'); time.sleep(3); d.nap(); in_list(d); check('and in a ready-built tool, asleep too',not d.lit); d.close()
-    d=boot(a,b,charging=True); check('steady green while charging',becomes(green))
-    seen=[]; d.nap(lambda: seen.append(green())); check('also in sleep',seen==[True])
+    d=boot(a,b,charging=True); check('pulses when started while charging',becomes(pulse))
+    seen=[]; d.nap(lambda: seen.append(pulse())); check('also in sleep',seen==[True])
     d.charge(False); check('and dark again when unplugged',becomes(dark)); d.close()
     d=boot(a,b,battery=5); time.sleep(8); check('dark with a low battery',dark() and not d.lit); d.close()
     f=S+'ledsettings_h700.txt'; own=b.get(f).replace(b'color1=0x000000',b'color1=0x0000FF').replace(b'\nbrightness=0',b'\nbrightness=100'); b.put(own,f)

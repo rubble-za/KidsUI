@@ -1,7 +1,7 @@
 """A pretend RG40XX V: two cards, the real start file, installer and ARM programs in emulation.
 Everything runs in its own process and mount space, so its power and kill commands cannot reach the computer."""
 from PIL import Image,ImageChops
-import os,sys,struct,subprocess,time,shutil,glob,zipfile,threading,select,tty
+import os,sys,struct,subprocess,time,shutil,glob,zipfile,threading,select,tty,termios
 T=os.path.dirname(os.path.abspath(__file__)); W=os.path.abspath(T+'/../work'); R=W+'/root64'; SHOTS=W+'/shots'; TMP=W+'/cards'
 for d in (SHOTS,TMP): os.makedirs(d,exist_ok=True)
 sh=lambda c,**k: subprocess.run(c,shell=True,capture_output=True,text=True,**k)
@@ -66,8 +66,10 @@ mount --bind {port} dev/ttyS5; mkdir -p cards/2; mount --bind '{tf1.p}' mnt/mmc;
                 f,b=b[:n],b[n:]; s.frame=(f[0],f[1],tuple(f[2:5]))
                 if f[1] and (f[0]>4 or any(f[2:-1])): s.lit=True # set s.lit=False to watch from now on
     def light(s): return s.frame # mode, brightness, colour of the first pixel. None before the first frame
-    def charge(s,on):
-        for f,v in (('axp2202-battery/status','Charging' if on else 'Discharging'),('axp2202-battery/time_to_full_now',3600 if on else 0),('axp2202-usb/online',int(on))): open(R+'/sys/class/power_supply/'+f,'w').write(f'{v}\n')
+    def speed_ok(s): return termios.tcgetattr(s.port)[4:6]==[termios.B115200]*2 # the light understands nothing else
+    def charge(s,on,left=3600,capacity=None):
+        if capacity is not None: open(R+'/sys/class/power_supply/axp2202-battery/capacity','w').write(f'{capacity}\n')
+        for f,v in (('axp2202-battery/status','Charging' if on else 'Discharging'),('axp2202-battery/time_to_full_now',left if on else 0),('axp2202-usb/online',int(on))): open(R+'/sys/class/power_supply/'+f,'w').write(f'{v}\n')
     @property
     def on(s): return s.p.poll() is None
     def procs(s):
