@@ -4,10 +4,11 @@ message for the start file. All have the same drawing in the same place, so noth
 import os,sys,math,struct
 from PIL import Image,ImageDraw,ImageFont
 W,H,Z=640,480,4; HERE=os.path.dirname(os.path.abspath(__file__))
-NIGHT=(24,19,62); BODY=(255,200,61); SHADE=(232,163,38); INK=(35,27,84); TRACK=(214,140,24); PINK=(255,107,139); MINT=(70,214,170); SKY=(94,178,255); WHITE=(255,255,255)
+NIGHT=(24,19,62); BODY=(255,200,61); SHADE=(232,163,38); INK=(35,27,84); EDGE=(62,51,130); PINK=(255,107,139); MINT=(70,214,170); SKY=(94,178,255); WHITE=(255,255,255)
 MESSAGES={'start':'','install':'Installing KidsUI','update':'Updating KidsUI','card':'Please put in the games card','missing':'KidsUI is missing. Copy it to the card again.','stock':'Please switch to the Anbernic system'}
 font=lambda s: ImageFont.truetype(HERE+'/Fredoka-SemiBold.ttf',s*Z)
-RING,RADIUS,THICK=(35,25,165,139),21,5.5 # around the screen, in the console's own drawing
+DROP=40 # how far everything sits below where it is drawn, so the picture is balanced without a message under it
+RING,RADIUS,THICK=(35,25,165,139),21,5.5 # along the edge of the screen, in the console's own drawing
 def around(n=6000):
     "points along the middle of the ring, clockwise from the top left, as they end up on the tilted console"
     x0,y0,x1,y1=(v+o for v,o in zip(RING,(THICK/2,THICK/2,-THICK/2,-THICK/2))); r=RADIUS-THICK/2; a,b=x1-x0-2*r,y1-y0-2*r; q=math.pi*r/2; total=2*(a+b)+4*q; out=[]
@@ -17,7 +18,7 @@ def around(n=6000):
             if d<=length: x,y=f(d); break
             d-=length
         c,s=math.cos(math.radians(7)),math.sin(math.radians(7)); x-=100; y-=125
-        out.append((220+100+x*c+y*s,22+125-x*s+y*c))
+        out.append((220+100+x*c+y*s,22+DROP+125-x*s+y*c))
     return out
 def ring_file(path):
     "256 colours with strength, from the head of the ring to the end of its tail, then every pixel: x, y, coverage, place along the ring"
@@ -44,7 +45,7 @@ def art():
     plus(548,86,16,5.5,dim(SKY)); ring(486,190,12,dim(PINK)); dot(566,214,9,dim(BODY)); dot(470,58,7,dim(MINT)); plus(560,322,12,4,dim(PINK)); dot(502,334,5,dim(SKY))
     # the handheld, tipped a little to one side
     m=Image.new('RGBA',(200*Z,260*Z),(0,0,0,0)); e=ImageDraw.Draw(m); r=lambda x0,y0,x1,y1,q,c: e.rounded_rectangle(z(x0,y0,x1,y1),q*Z,fill=c)
-    r(30,26,170,238,26,SHADE); r(30,20,170,230,26,BODY); e.rounded_rectangle(z(*RING),RADIUS*Z,outline=TRACK,width=round(THICK*Z)); r(44,34,156,130,14,INK)
+    r(30,26,170,238,26,SHADE); r(30,20,170,230,26,BODY); e.rounded_rectangle(z(*RING),RADIUS*Z,fill=INK,outline=EDGE,width=round(THICK*Z)) # the ring is the edge of the screen itself
     for x in (78,122): e.ellipse(z(x-9,62,x+9,86),fill=WHITE); e.ellipse(z(x-3,67,x+6,78),fill=INK)
     e.arc(z(82,78,118,112),20,160,fill=WHITE,width=6*Z)
     for a in (20,160): x,y=100+15*math.cos(math.radians(a)),95+14*math.sin(math.radians(a)); e.ellipse(z(x-3,y-3,x+3,y+3),fill=WHITE)
@@ -55,12 +56,12 @@ def art():
     m=m.rotate(7,Image.BICUBIC,center=(100*Z,125*Z)); i.paste(m,(round(220*Z),round(22*Z)),m)
     a,b=d.textlength('Kids',font=font(84)),d.textlength('UI',font=font(84)); x=(W*Z-a-b)/2
     d.text((x,322*Z),'Kids',font=font(84),fill=WHITE,anchor='lm'); d.text((x+a,322*Z),'UI',font=font(84),fill=BODY,anchor='lm')
-    return i
+    low=Image.new('RGB',i.size,NIGHT); low.paste(i,(0,DROP*Z)); return low
 def main(out):
     os.makedirs(out,exist_ok=True); ring_file(out+'/ring.bin'); base=art(); small=base.resize((W,H),Image.LANCZOS)
     small.save(out+'/bootlogo.bmp'); small.save(out+'/logo.png')
     for n,t in MESSAGES.items():
         i=base.copy(); d=ImageDraw.Draw(i)
-        if t: d.text((W*Z/2,410*Z),t,font=font(23),fill=(190,184,228),anchor='mm')
+        if t: d.text((W*Z/2,446*Z),t,font=font(23),fill=(190,184,228),anchor='mm')
         i.resize((W,H),Image.LANCZOS).save(f'{out}/{n}.png'); open(f'{out}/{n}.rgb','wb').write(i.resize((W,H),Image.LANCZOS).tobytes())
 if __name__=='__main__': main(sys.argv[1])

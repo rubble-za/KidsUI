@@ -29,8 +29,11 @@ INC="-I../common -I../../h700/platform -I$I -I$W/libretro-common/include"
 LIBS="-L$LINK -ldl -lmsettings -lSDL2 -lSDL2_image -lSDL2_ttf -lGLESv2 -lpthread -lm -lz -Wl,--allow-shlib-undefined -Wl,--gc-sections"
 C="../common/scaler.c ../common/utils.c ../common/config.c ../common/api.c ../../h700/platform/platform.c"
 [ -f "$SRC/all/common/kids.c" ] && C="$C ../common/kids.c"
+# the screens shared by the game list and the adult menu, with the signature check for updates
+MC="$W/monocypher/src"; KIDS=""; KINC=""
+[ -f "$SRC/all/common/kids_screens.c" ] && { KIDS="../common/kids_screens.c $MC/monocypher.c $MC/optional/monocypher-ed25519.c"; KINC="-I$MC -I$MC/optional"; }
 cd "$SRC/all/nextui"
-M="$W/monocypher/src"; $CC nextui.c $C $M/monocypher.c $M/optional/monocypher-ed25519.c -I$M -I$M/optional -o "$OUT/nextui.elf" -I. $INC $FLAGS -s -no-pie $LIBS -lsamplerate -lcrypto
+$CC nextui.c $C $KIDS $KINC -o "$OUT/nextui.elf" -I. $INC $FLAGS -s -no-pie $LIBS -lsamplerate -lcrypto
 cd "$SRC/all/minarch"
 R="$W/rcheevos/src"; RC=$(ls "$R"/rc_{client,compat,util,version,libretro}.c "$R"/rcheevos/*.c "$R"/rapi/*.c "$R"/rhash/*.c)
 S=""; for f in streams/{rzip_stream,file_stream,trans_stream,trans_stream_pipe,trans_stream_zlib} vfs/vfs_implementation file/file_path file/file_path_io compat/compat_strl time/rtime string/{stdstring,rstrtod} encodings/encoding_utf; do S="$S $W/libretro-common/$f.c"; done
@@ -39,7 +42,7 @@ $CC $M $C $S $RC -o "$OUT/minarch.elf" -I. $INC -I"$W/rcheevos/include" -I"$R" $
 cd "$SRC/h700/keymon"
 $CC keymon.c -o "$OUT/keymon.elf" -I. -I$I -Os -std=gnu99 -fno-sanitize=undefined -w -s -no-pie -L$LINK -lmsettings -lpthread -lrt -ldl -Wl,--allow-shlib-undefined
 cd "$SRC/all/settings"; O="$W/settings-obj"; rm -rf "$O"; mkdir -p "$O"
-for c in $C ../common/palette.c ../common/http.c ../common/ra_auth.c ../common/ra_offline.c ../common/ra_sync.c ../common/ra_event_queue.c; do $CC -c "$c" -o "$O/$(basename "$c" .c).o" -I. $INC $FLAGS; done
+for c in $C $KIDS ../common/palette.c ../common/http.c ../common/ra_auth.c ../common/ra_offline.c ../common/ra_sync.c ../common/ra_event_queue.c; do $CC -c "$c" -o "$O/$(basename "$c" .c).o" -I. $INC $KINC $FLAGS; done
 cp -r /usr/include/glib-2.0 "$I/"; cp "$(ls /usr/lib/*/glib-2.0/include/glibconfig.h | head -1)" "$I/glib-2.0/"
 ${CC/ cc / c++ } settings.cpp menu.cpp colorpickermenu.cpp palettemenu.cpp fnbuttonmenu.cpp wifimenu.cpp btmenu.cpp keyboardprompt.cpp btagent.cpp "$O"/*.o -o "$OUT/settings.elf" \
   -I. $INC -I$I/glib-2.0 ${FLAGS/-std=gnu99/-std=c++17} -DHAS_BTAGENT -s -no-pie $LIBS -lsamplerate -lcrypto -lgio-2.0 -lgobject-2.0 -lglib-2.0

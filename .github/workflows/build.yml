@@ -1,0 +1,55 @@
+# Builds and tests KidsUI. Nothing here can sign an update: the private key never leaves the owner's PC.
+name: build
+on:
+  push:
+    branches: ['test-*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - run: tools/setup-ubuntu.sh
+      - run: ./build.sh
+      - run: app/build-app.sh
+      - uses: actions/upload-artifact@v4
+        with: {name: package, path: "release/*.zip\nKidsUI-Wizard.exe", if-no-files-found: error}
+      - uses: actions/upload-artifact@v4
+        with: {name: pictures, path: work/n/splash/*.png}
+      - name: Card app on fake cards
+        run: app/build-app.sh test && sudo python3 app/test/test_wizard.py
+  handheld:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: start, parts: install welcome colours}
+          - {name: adult, parts: adult controls}
+          - {name: updates, parts: anbernic updates layouts}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - run: tools/setup-ubuntu.sh
+      - name: Build as released, then with a throwaway key for the update tests
+        run: |
+          ./build.sh
+          mkdir real; cp work/n/out/*.elf real/
+          mkdir private; python3 tools/release.py newkey private/signing-key.pem src/kids_key.h
+          ./build.sh
+          for f in nextui minarch keymon settings; do
+            [ "$(stat -c %s real/$f.elf)" = "$(stat -c %s work/n/out/$f.elf)" ]
+            n=$(cmp -l real/$f.elf work/n/out/$f.elf | wc -l || true); echo "$f: $n bytes differ"; [ "$n" -le 32 ]
+          done
+      - name: The version before, for the upgrade test
+        run: curl -fsSL -o release/KidsUI-0.3.1-RG40XX.zip https://github.com/rubble-za/KidsUI/releases/download/v0.3.1/KidsUI-0.3.1-RG40XX.zip
+      - run: sudo test/setup.sh
+      - run: sudo python3 test/test_handheld.py ${{ matrix.parts }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "shots-${{ matrix.name }}", path: "work/shots/*.png\nwork/device.log"}

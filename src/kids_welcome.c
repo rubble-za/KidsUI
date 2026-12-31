@@ -1,16 +1,14 @@
-// The welcome pages. Included by kids_menu.c. The pictures are drawn by branding/make_welcome.py for the RG40XX V.
+// The welcome pages. Included by kids_screens.c. The pictures are drawn by branding/make_welcome.py for the RG40XX V.
 // launch.sh makes the first file on a fresh install, and copies it to the second at every start, so switching it on
 // in adult mode counts from the next start.
-#define KIDS_WELCOME_PATH SHARED_USERDATA_PATH "/kidsui-welcome"
-#define KIDS_WELCOME_NOW "/tmp/kidsui-welcome"
 #define KIDS_WELCOME_PAGES 3
 
-static int Kids_hasWelcome(void) { // the buttons sit elsewhere on other models
+int Kids_hasWelcome(void) { // the buttons sit elsewhere on other models
 	char* device = getenv("DEVICE");
 	return device && !strcmp(device, "rg40xxv");
 }
 
-static void Kids_welcome(SDL_Surface* screen) {
+void Kids_welcome(SDL_Surface* screen) {
 	int page = 0, shown = -1, dirty = 1, show_setting = 0;
 	uint32_t since = 0;
 	GFX_clearLayers(LAYER_ALL);

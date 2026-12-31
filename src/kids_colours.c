@@ -1,4 +1,4 @@
-// The colour picker. Included by kids_menu.c. Open to kids: it changes nothing but the look of the menus.
+// The colour picker. Included by kids_screens.c. Open to kids: it changes nothing but the look of the menus.
 typedef struct Kids_Colour { char* name; uint32_t light, deep; } Kids_Colour; // 0xRRGGBBAA. light: selected row, deep: button hints
 static Kids_Colour kids_colours[] = {
 	{"Berry", 0xffffffff,0x9b2257ff},	{"Red", 0xffb3abff,0xb3261eff},	{"Orange", 0xffc48aff,0xa84300ff},	{"Yellow", 0xffe06bff,0x7a5900ff},	{"Green", 0xa5e88fff,0x2a6b1fff},
@@ -16,7 +16,7 @@ static void Kids_colourSet(int i, uint32_t* c) {
 	c[6] = CFG_DEFAULT_COLOR7;
 }
 
-static void Kids_pickColour(SDL_Surface* screen) {
+void Kids_pickColour(SDL_Surface* screen) {
 	uint32_t before[7], c[7];
 	int at = 0, dirty = 1, show_setting = 0, saved = 0;
 	for (int i=0; i<7; i++) before[i] = CFG_getColor(i+1);

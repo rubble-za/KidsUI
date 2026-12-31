@@ -4,11 +4,18 @@
 #include <stdint.h>
 #include "sdl.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define KIDS_ADULT_PATH "/tmp/kidsui-adult"	// exists while unlocked; also removed at every start by launch.sh
 #define KIDS_TRIES_PATH "/tmp/kidsui-tries"
 #define KIDS_CODE_PATH SHARED_USERDATA_PATH "/kidsui-code.txt"
 #define KIDS_STICK_PATH SHARED_USERDATA_PATH "/kidsui-stick.txt"
 #define KIDS_ANBERNIC_PATH SHARED_USERDATA_PATH "/open-anbernic-once"
+#define KIDS_WELCOME_PATH SHARED_USERDATA_PATH "/kidsui-welcome"
+#define KIDS_WELCOME_NOW "/tmp/kidsui-welcome"
+#define KIDS_TOOL_PATH "/tmp/kidsui-tool"	// the tool chosen in the adult menu, see bridge/settings.sh
 
 #define KIDS_KEY_COUNT 768
 #define KIDS_AXIS_COUNT 4	// left x, left y, right x, right y
@@ -32,7 +39,24 @@ void Kids_lock(void);		// ends adult mode, leaves the kids mode switch alone
 void Kids_openInput(int* fds, int count);
 int Kids_input(int type, int code, int value);	// every input event passes through here
 void Kids_stick(int p, int* x, int* y);	// calibrated position, p: 0 left stick, 2 right stick
+void Kids_directions(int* x, int* y);	// left stick as a D-pad: turns a position into -32767, 0 or 32767 per axis
 int Kids_saveStick(void);
 
 void Kids_blitLabel(SDL_Surface* dst);
+
+// kids_screens.c: full screens, each returns when the person is done with it
+int Kids_ask(SDL_Surface* screen, const char* title, const char* message, const char* yes);	// returns 1 for A
+// check: compare with the saved code. Otherwise any code is accepted and returned in out[5]. Returns 0 when cancelled.
+int Kids_enterCode(SDL_Surface* screen, const char* title, char* out, int check);
+void Kids_buttonTest(SDL_Surface* screen);
+void Kids_calibrate(SDL_Surface* screen);
+void Kids_openAnbernic(SDL_Surface* screen);
+void Kids_pickColour(SDL_Surface* screen);
+void Kids_welcome(SDL_Surface* screen);
+int Kids_hasWelcome(void);
+void Kids_update(SDL_Surface* screen);
+
+#ifdef __cplusplus
+}
+#endif
 #endif

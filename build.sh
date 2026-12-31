@@ -19,7 +19,7 @@ fetch "$W/libchdr" https://github.com/rtissera/libchdr.git "$LIBCHDR_COMMIT"
 fetch "$W/libretro-common" https://github.com/libretro/libretro-common.git "$LIBRETRO_COMMON_COMMIT"
 fetch "$W/monocypher" https://github.com/LoupVaillant/Monocypher.git "$MONOCYPHER_COMMIT"
 for p in patches/*.patch; do git -C "$W/NextUI" apply "$ROOT/$p"; echo "applied $p"; done
-cp src/kids.h src/kids.c "$W/NextUI/workspace/all/common/"; cp src/kids_menu.c src/kids_colours.c src/kids_welcome.c src/kids_update.c src/kids_key.h "$W/NextUI/workspace/all/nextui/"
+cp src/kids.h src/kids.c src/kids_screens.c src/kids_colours.c src/kids_welcome.c src/kids_update.c src/kids_key.h "$W/NextUI/workspace/all/common/"; cp src/kids_menu.c "$W/NextUI/workspace/all/nextui/"
 
 # 2. official release: supplies the device libraries, tools and emulators
 Z="$W/$NEXTUI_ZIP"
@@ -37,6 +37,8 @@ cp -a "$W/sys/.system/h700" "$W/sys/.system/res" "$W/sys/.system/version.txt" "$
 cp -a "$W/sys/.tmp_update/h700" "$W/sys/.tmp_update/h700.sh" "$S/.tmp_update/"; cp -a "$W/sys/Tools/h700" "$S/Tools/"
 echo "$KIDSUI_VERSION" > "$S/.system/kidsui-version"
 cp "$W"/out/{nextui,minarch,keymon}.elf "$H/bin/"; cp "$W/out/settings.elf" "$S/Tools/h700/Settings.pak/"
+cp bridge/settings.sh "$S/Tools/h700/Settings.pak/launch.sh" # settings.elf is the adult menu, this also runs its tools
+rm -rf "$S/Tools/h700/Input.pak" # KidsUI has its own button test
 cp "$U/skeleton/SYSTEM/h700/paks/MinUI.pak/launch.sh" "$H/paks/MinUI.pak/"
 cp "$U/workspace/h700/install/boot.sh" "$S/.tmp_update/h700.sh"
 cp "$U/workspace/h700/install/update.sh" "$H/bin/install.sh"; cp bridge/bootlogo.sh "$H/bin/kidsui-bootlogo.sh"

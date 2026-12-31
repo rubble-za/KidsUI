@@ -88,6 +88,24 @@ void Kids_stick(int p, int* x, int* y) {
 	}
 }
 
+// For everything that uses the stick as a D-pad: the menus and all games without analog control.
+// NextUI looks at each axis by itself, and both have to pass half way for a diagonal. That leaves diagonals half the
+// room of the straight directions, and none on a stick that does not reach its full range. Here all eight get 45 degrees.
+// A direction that is on stays on a little longer, so it does not flicker at the edge.
+void Kids_directions(int* x, int* y) {
+	static int on[2] = {0};
+	double v[2] = {*x, *y};
+	double far = sqrt(v[0]*v[0]+v[1]*v[1]);
+	int out = far <= KIDS_AXIS_MAX*(on[0]||on[1] ? 0.42 : 0.5);
+	for (int i=0; i<2; i++) {
+		int side = v[i]<0 ? -1 : 1;
+		double need = on[i]==side ? 0.34 : 0.3827; // sine of 20 and 22.5 degrees
+		on[i] = !out && fabs(v[i])>far*need ? side : 0;
+	}
+	*x = on[0]*32767;
+	*y = on[1]*32767;
+}
+
 int Kids_input(int type, int code, int value) {
 	if (type==KIDS_EV_KEY && code>=0 && code<KIDS_KEY_COUNT && value<2) {
 		if (value && !kids_raw.down[code]) {

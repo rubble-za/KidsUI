@@ -7,7 +7,15 @@ from PIL import Image
 KEY=T+'/../private/signing-key.pem'; fails=[]
 def check(n,good): print('PASS' if good else 'FAIL',n,flush=True); good or fails.append(n)
 def px(n): return Image.open(f'{SHOTS}/{n}.png').tobytes()
-S='.userdata/shared/'; COMBO=('L1','R2','SELECT','X'); ROWS=['lock','mode','colours','welcome','update','settings','test','stick','code','anbernic']
+S='.userdata/shared/'; COMBO=('L1','R2','SELECT','X')
+# the adult menu (settings.elf) from the top, as an RG40XX V shows it, and its submenus. A tool gets its own name in TOOLS
+MAIN=['lock','mode','update','network','bluetooth','display','system','appearance','controls','code','ingame','tools','anbernic','about']
+SUB=dict(appearance=['colours'],controls=['test','stick'],code=['change','welcome'])
+def top(n): return Image.open(f'{SHOTS}/{n}.png').convert('RGB').crop((0,0,640,400)) # without the button hints
+def same_top(a,b): return max(m for _,m in ImageChops.difference(top(a),top(b)).getextrema())<80
+def tools(): # as the menu lists them
+    z=zipfile.ZipFile(io.BytesIO(pkg('TF2 card/MinUI.zip')))
+    return sorted(n.split('/')[2][:-4] for n in z.namelist() if re.fullmatch(r'Tools/h700/[^/]+\.pak/launch\.sh',n) and n.split('/')[2] not in ('Settings.pak','Input.pak'))
 def boot(a,b,welcome=True,**k):
     d=Device(a,b,**k); d.until(lambda: d.running('nextui.elf'),90,'boot'); d.settle()
     if welcome and d.tmp('kidsui-welcome'): through(d)
@@ -20,10 +28,16 @@ def code(d,c='1337',send=True):
         for _ in range(int(ch)): d.tap('UP',t=.2)
         if i<3: d.tap('RIGHT',t=.2)
     if send: d.tap('A',t=1.5)
-def unlock(d): d.combo(*COMBO); code(d); d.until(lambda: d.tmp('kidsui-adult'),5,'unlock')
-def row(d,name,back=False):
-    for _ in range(ROWS.index(name)): d.tap('DOWN',t=.3)
+def in_menu(d): d.until(lambda: d.running('settings.elf'),30,'menu'); d.settle()
+def in_list(d): d.until(lambda: not d.running('settings.elf') and d.running('nextui.elf'),30,'list'); d.settle()
+def unlock(d): d.combo(*COMBO); code(d); d.until(lambda: d.tmp('kidsui-adult'),5,'unlock'); in_menu(d)
+def pick(d,i):
+    for _ in range(i): d.tap('DOWN',t=.3)
     d.tap('A',t=1.5)
+def row(d,name): # from the top of the menu, also to an item in a submenu
+    for menu,items in SUB.items():
+        if name in items: pick(d,MAIN.index(menu)); pick(d,items.index(name)); return
+    pick(d,MAIN.index(name))
 def play(d):
     d.tap('A',t=1); d.settle(); d.tap('A'); d.until(lambda: d.running('minarch.elf'),30,'game'); time.sleep(6)
 
@@ -44,8 +58,10 @@ def welcome():
 def colours():
     a,b=cards(); d=boot(a,b); d.shot('c_home'); d.tap('MENU',t=1.5); d.shot('c_pick'); d.tap('RIGHT',t=1); d.tap('DOWN',t=1); d.shot('c_blue'); check('MENU opens the colours, without a code',not d.same('c_pick','c_home') and not d.same('c_blue','c_pick') and not d.tmp('kidsui-adult'))
     d.tap('B',t=1); d.settle(); d.shot('c_back'); check('B keeps the old colour',d.same('c_back','c_home'))
+    # 28 degrees off straight: a diagonal, although up and down alone is less than half way
+    d.tap('MENU',t=1.5); d.axis(2,3616); time.sleep(.1); d.axis(3,1923); time.sleep(.1); d.axis(2,0); d.axis(3,0); time.sleep(1); d.shot('c_stick'); check('the stick reaches diagonals as easily as straight directions',d.same('c_stick','c_blue') and not d.same('c_stick','c_pick')); d.tap('B',t=1); d.settle()
     d.tap('MENU',t=1.5); d.tap('LEFT',t=1); d.tap('DOWN',t=1); d.shot('c_pink'); d.tap('A',t=1); d.settle(); d.shot('c_new'); play(d); d.tap('MENU',t=2.5); d.shot('c_game'); d.close(); d=boot(a,b); d.shot('c_again')
-    check('A keeps the new colour, also after a restart',not d.same('c_new','c_home') and b'color2=0xb01e68' in (b.get(S+'minuisettings.txt') or b'').lower()); unlock(d); d.shot('c_adult'); row(d,'colours'); d.shot('c_adult2'); check('adult mode has it too',d.same('c_adult2','c_pink')); d.close()
+    check('A keeps the new colour, also after a restart',not d.same('c_new','c_home') and b'color2=0xb01e68' in (b.get(S+'minuisettings.txt') or b'').lower()); unlock(d); d.shot('c_adult'); row(d,'colours'); d.shot('c_adult2'); check('the adult menu has it too',d.same('c_adult2','c_pink')); d.close()
 def adult():
     a,b=cards(); d=boot(a,b); d.shot('a_home'); d.combo(*COMBO[:3]); d.shot('a_three'); check('three of the four buttons do nothing',d.same('a_home','a_three'))
     d.combo(*COMBO); d.shot('a_code'); check('the combo asks for the code',not d.same('a_code','a_home') and not d.tmp('kidsui-adult'))
@@ -54,15 +70,19 @@ def adult():
     saved=lambda: b.get('.userdata/h700/msettings.bin') or b''
     def moved(*ks): x=saved(); d.volume_key(*ks); y=saved(); return {i for i in range(len(y)) if x[i:i+1]!=y[i:i+1]}
     d.volume_key('MINUS'); vol=moved('PLUS'); check('SELECT with volume only changes the volume for kids',len(vol)>0 and moved('SELECT','MINUS')==vol)
-    unlock(d); d.shot('a_menu'); check('1337 unlocks',True); temp=moved('SELECT','PLUS'); check('and the colour temperature for adults',len(temp)>0 and not temp&vol); d.tap('B',t=2); d.settle(); d.shot('a_list'); check('the list shows adult mode and Tools',not d.same('a_list','a_home'))
-    d.tap('MENU',t=1.5); d.shot('a_menu2'); check('MENU opens the adult menu',d.same('a_menu2','a_menu'))
-    row(d,'settings'); d.until(lambda: d.running('settings.elf'),20,'settings'); d.settle(); d.shot('a_settings'); check('Settings open',True)
-    d.tap('POWER',t=4); d.tap('POWER',t=2); d.until(lambda: not d.running('settings.elf') and d.running('nextui.elf'),30,'guard'); d.settle(); d.shot('a_relocked'); check('sleep locks it, also inside Settings',not d.tmp('kidsui-adult') and d.same('a_relocked','a_home'))
-    unlock(d); d.tap('B',t=2); d.settle(); d.tap('A',t=1); d.settle(); d.tap('A'); d.until(lambda: d.running('minarch.elf'),30); time.sleep(6); d.tap('MENU',t=2.5); d.shot('a_gmenu')
+    unlock(d); d.shot('a_menu'); check('1337 opens the adult menu',True); temp=moved('SELECT','PLUS'); check('and the colour temperature for adults',len(temp)>0 and not temp&vol); d.tap('B',t=2); in_list(d); d.shot('a_list'); check('the list shows adult mode',not d.same('a_list','a_home') and d.tmp('kidsui-adult')); check('Tools is not in the game list',same_top('a_list','a_home'))
+    d.tap('MENU',t=1.5); in_menu(d); d.shot('a_menu2'); check('MENU opens the adult menu',d.same('a_menu2','a_menu'))
+    d.tap('POWER',t=4); d.tap('POWER',t=2); in_list(d); d.shot('a_relocked'); check('sleep locks it, also inside the menu',not d.tmp('kidsui-adult') and d.same('a_relocked','a_home'))
+    def clock():
+        unlock(d); row(d,'tools'); pick(d,tools().index('Clock')); d.until(lambda: d.running('clock.elf') and not d.running('settings.elf'),30,'clock'); time.sleep(2)
+    clock(); d.shot('a_clock'); check('a tool opens from Tools',True); os.kill(d.procs()['clock.elf'],9); in_menu(d); d.shot('a_menu3'); check('and the menu comes back after it',d.same('a_menu3','a_menu')); d.tap('B',t=2); in_list(d)
+    d.tap('MENU',t=1.5); in_menu(d); row(d,'tools'); pick(d,tools().index('Clock')); d.until(lambda: d.running('clock.elf'),30,'clock'); time.sleep(2); d.tap('POWER',t=4); d.tap('POWER',t=2); in_list(d); d.shot('a_relocked2'); check('sleep locks it, also inside a tool',not d.tmp('kidsui-adult') and not d.running('clock.elf') and d.same('a_relocked2','a_home'))
+    unlock(d); d.tap('B',t=2); in_list(d); d.tap('A',t=1); d.settle(); d.tap('A'); d.until(lambda: d.running('minarch.elf'),30); time.sleep(6); d.tap('MENU',t=2.5); d.shot('a_gmenu')
     d.tap('B',t=1); d.combo('MENU','SELECT',t=.3); time.sleep(2); check('no save state from MENU+SELECT either',d.running('minarch.elf') and not glob.glob(b.p+'/.userdata/shared/*/*.st*')); d.tap('B',t=1)
     d.tap('POWER',t=4); d.tap('POWER',t=4); d.tap('MENU',t=2.5); d.shot('a_gmenu2'); check('sleep in a game locks the game menu',not d.same('a_gmenu','a_gmenu2') and not d.tmp('kidsui-adult')); d.close()
     d=boot(a,b); unlock(d); row(d,'mode'); check('kids mode can be switched off',not b.has(S+'enable-kids-mode')); d.close()
-    d=boot(a,b); d.shot('a_off'); check('and stays off after a restart',not b.has(S+'enable-kids-mode') and not d.same('a_off','a_home')); d.close()
+    d=boot(a,b); d.shot('a_off'); check('and stays off after a restart',not b.has(S+'enable-kids-mode') and not d.same('a_off','a_home'))
+    d.tap('MENU',t=1.5); in_menu(d); d.shot('a_menu_off'); check('MENU then opens the menu without a code',not d.tmp('kidsui-adult')); d.tap('B',t=2); in_list(d); d.close()
 def controls():
     a,b=cards(); d=boot(a,b); unlock(d); row(d,'test'); d.shot('t_empty')
     for k in [k for k in d.K if k!='POWER']: d.tap(k,t=.15)
@@ -109,11 +129,11 @@ def updates():
     for n,k in (('someone else\'s key',dict(key=other)),('a changed description',dict(change=lambda t:t.replace(b'version=9.0.0',b'version=9.0.1'))),('another device',dict(platform='tg5040')),('a broken file',dict(change=lambda t:b'<html>'+t))):
         w.offer('9.0.0',small,**k); again('u_bad'); d.tap('A'); check('refuses '+n,'/kidsui-update.zip' not in w.asked and not part())
     w.offer('9.0.0',small,serve=small[:-1]+bytes([small[-1]^1])); again('u_offer'); d.tap('A',t=4); d.shot('u_damaged'); check('a damaged download is thrown away','/kidsui-update.zip' in w.asked and not part()); d.tap('A')
-    w.offer('9.0.0',small); w.slow=.4; again('u_offer2'); d.tap('A',t=4); d.shot('u_loading'); d.tap('B',t=2); check('a download can be cancelled',not part() and d.running('nextui.elf')); w.slow=0; d.close()
+    w.offer('9.0.0',small); w.slow=.4; again('u_offer2'); d.tap('A',t=4); d.shot('u_loading'); d.tap('B',t=2); check('a download can be cancelled',not part() and d.running('settings.elf')); w.slow=0; d.close()
     d=boot(a,b,battery=20); unlock(d); row(d,'update'); time.sleep(4); d.tap('A',t=1.5); d.shot('u_battery'); check('a low battery stops it',not part()); d.close()
     # a real one, with kids mode switched off by the parent
     os.unlink(b.p+'/'+S+'enable-kids-mode'); p=TMP+'/next.zip'; open(p,'wb').write(pkg('TF2 card/MinUI.zip')); os.makedirs(TMP+'/n/.system',exist_ok=True); open(TMP+'/n/.system/kidsui-version','w').write('9.0.0\n'); ok(f'cd {TMP}/n && zip -q {p} .system/kidsui-version')
-    w.offer('9.0.0',open(p,'rb').read()); b.put('mine','Saves/GB/Puzzle Pond.gb.sav'); d=boot(a,b); d.combo(*COMBO); time.sleep(1); row(d,'update'); time.sleep(4); d.shot('u_real'); d.tap('A'); d.until(lambda: not d.on,90,'update'); check('downloads, then restarts',b.has('MinUI.zip') and d.ran('power')==['reboot']); d.close()
+    w.offer('9.0.0',open(p,'rb').read()); b.put('mine','Saves/GB/Puzzle Pond.gb.sav'); d=boot(a,b); d.combo(*COMBO); in_menu(d); row(d,'update'); time.sleep(4); d.shot('u_real'); d.tap('A'); d.until(lambda: not d.on,90,'update'); check('downloads, then restarts',b.has('MinUI.zip') and d.ran('power')==['reboot']); d.close()
     d=Device(a,b); time.sleep(2.4); d.shot('u_install'); d.until(lambda: d.running('nextui.elf'),90,'boot'); d.settle(); check('an update does not show the welcome',not d.tmp('kidsui-welcome'))
     check('the update is installed',b.get('.system/kidsui-version')==b'9.0.0\n' and not b.has('MinUI.zip')); check('saves and the kids mode choice are kept',b.get('Saves/GB/Puzzle Pond.gb.sav')==b'mine' and not b.has(S+'enable-kids-mode')); d.close(); w.h.shutdown()
 def layouts():
@@ -125,6 +145,14 @@ def layouts():
         a,b=cards(); a.put(pkg('TF1 card/dmenu.bin',old),'dmenu.bin'); z=zipfile.ZipFile(io.BytesIO(pkg('TF2 card/MinUI.zip',old))); z.extractall(b.p); sh(f'chmod -R a+x {b.p}/.system'); b.put('2468',S+'kidsui-code.txt'); b.put('mine','Saves/GB/Puzzle Pond.sav')
         d=boot(a,b); d.shot('o_first'); check('a 0.2 card upgrades with only the games card changed',a.get('dmenu.bin')==pkg('TF1 card/dmenu.bin') and open(a.p+'-boot/bootlogo.bmp','rb').read()==open(W+'/splash/bootlogo.bmp','rb').read() and b.has('.system/h700') and b.has(S+'enable-kids-mode')); time.sleep(3); check('old parts are removed, code and saves stay',not b.has('.system/rg35xxplus') and b.get(S+'kidsui-code.txt')==b'2468' and b.get('Saves/GB/Puzzle Pond.sav')==b'mine')
         d.combo(*COMBO); code(d,'2468'); check('the parent\'s own code still works',d.tmp('kidsui-adult')); d.close(); d=boot(a,b); check('and it starts again',True); d.close()
+    older=T+'/../release/KidsUI-0.3.1-RG40XX.zip'
+    new=zipfile.ZipFile(io.BytesIO(pkg('TF2 card/MinUI.zip'))); version=new.read('.system/kidsui-version')
+    check('NextUI\'s button test is not in the package',not any(n.startswith('Tools/h700/Input.pak') for n in new.namelist()))
+    if os.path.exists(older) and os.path.realpath(older)!=os.path.realpath(PKG):
+        a,b=cards(); a.put(pkg('TF1 card/dmenu.bin',older),'dmenu.bin'); zipfile.ZipFile(io.BytesIO(pkg('TF2 card/MinUI.zip',older))).extractall(b.p); sh(f'chmod -R a+x {b.p}/.system {b.p}/Tools')
+        b.put('0.3.1\n',S+'kidsui-version'); b.put('1',S+'enable-kids-mode'); b.put('2468',S+'kidsui-code.txt')
+        d=boot(a,b); check('a 0.3.1 card upgrades',b.get('.system/kidsui-version')==version and b.get(S+'kidsui-version')==version and not b.has('MinUI.zip')); check('NextUI\'s button test is removed',not b.has('Tools/h700/Input.pak')); check('kids mode and the code are kept',b.has(S+'enable-kids-mode') and b.get(S+'kidsui-code.txt')==b'2468' and b'kidsui-tool' in b.get('Tools/h700/Settings.pak/launch.sh'))
+        d.combo(*COMBO); code(d,'2468'); in_menu(d); check('and the code opens the adult menu',d.tmp('kidsui-adult')); d.close()
 import io
 parts=dict(install=install,welcome=welcome,colours=colours,adult=adult,controls=controls,anbernic=anbernic,updates=updates,layouts=layouts)
 for n in sys.argv[1:] or parts:

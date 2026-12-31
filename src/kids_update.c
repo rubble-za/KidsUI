@@ -1,4 +1,4 @@
-// KidsUI updates. Included by kids_menu.c.
+// KidsUI updates. Included by kids_screens.c.
 // A release is two files at one address: kidsui-update.txt describes the update, kidsui-update.zip is the update.
 // The description is signed. Only the holder of the private key can make one, so it does not matter who hosts the
 // files or whether the connection can be trusted. The zip has to match the size and SHA-256 in the description.
@@ -165,52 +165,54 @@ static int Kids_download(SDL_Surface* screen, char* title, const char* name, con
 	}
 }
 
-// returns 1 to open the Wi-Fi settings
-static int Kids_downloadFailed(SDL_Surface* screen, int code) {
+static void Kids_downloadFailed(SDL_Surface* screen, int code) {
 	LOG_info("update: curl exit %i\n", code);
-	if (code<0) return 0;
+	if (code<0) return;
 	if (code==22) Kids_ask(screen, "No update found", "There is nothing at the update address yet.", NULL);
-	else if (code==60 || code==77 || code==35) Kids_ask(screen, "No secure connection", "Check the date and time in Settings,\nthen try again.", NULL);
+	else if (code==60 || code==77 || code==35) Kids_ask(screen, "No secure connection", "Check the date and time under System,\nthen try again.", NULL);
 	else if (code==23) Kids_ask(screen, "Not saved", "The card is full or could not be written.", NULL);
-	else if (code==5 || code==6 || code==7 || code==28 || code==56) return Kids_ask(screen, "No internet connection", "Connect to Wi-Fi in Settings\nunder Network, then try again.", "SETTINGS");
+	else if (code==5 || code==6 || code==7 || code==28 || code==56) Kids_ask(screen, "No internet connection", "Connect to Wi-Fi under Network\nin this menu, then try again.", NULL);
 	else Kids_ask(screen, "The download failed", "Nothing was changed. Try again later.", NULL);
-	return 0;
 }
 
-static int Kids_runUpdate(SDL_Surface* screen) {
+static void Kids_runUpdate(SDL_Surface* screen) {
 	Kids_Update u;
 	unlink(KIDS_UPDATE_PART); // left over from an interrupted download
 	int code = Kids_download(screen, "Looking for updates", "kidsui-update.txt", KIDS_UPDATE_INFO, 0);
-	if (code) return Kids_downloadFailed(screen, code);
+	if (code) {
+		Kids_downloadFailed(screen, code);
+		return;
+	}
 	int ok = Kids_readUpdate(KIDS_UPDATE_INFO, &u);
 	unlink(KIDS_UPDATE_INFO);
 	if (!ok) {
 		Kids_ask(screen, "Update refused", "It is not a KidsUI update for this handheld.\nNothing was changed.", NULL);
-		return 0;
+		return;
 	}
 	if (!Kids_isNewer(u.version, KIDSUI_VERSION)) {
 		Kids_ask(screen, "KidsUI is up to date", "Version " KIDSUI_VERSION, NULL);
-		return 0;
+		return;
 	}
 	
 	char title[64], message[256];
 	sprintf(title, "KidsUI %s is available", u.version);
 	snprintf(message, sizeof(message), "You have %s. Download %.0f MB?\n%s", KIDSUI_VERSION, u.size/1e6, u.notes);
-	if (!Kids_ask(screen, title, message, "UPDATE")) return 0;
+	if (!Kids_ask(screen, title, message, "UPDATE")) return;
 	if (!PWR_isCharging() && PWR_getBattery()<40) {
 		Kids_ask(screen, "The battery is low", "Plug in the charger, then try again.", NULL);
-		return 0;
+		return;
 	}
 	struct statvfs fs;
 	if (!statvfs(SDCARD_PATH, &fs) && (double)fs.f_bavail*fs.f_frsize < u.size*4.0) {
 		Kids_ask(screen, "The card is full", "Make some space on the games card first.", NULL);
-		return 0;
+		return;
 	}
 	
 	code = Kids_download(screen, "Downloading", "kidsui-update.zip", KIDS_UPDATE_PART, u.size);
 	if (code) {
 		unlink(KIDS_UPDATE_PART);
-		return Kids_downloadFailed(screen, code);
+		Kids_downloadFailed(screen, code);
+		return;
 	}
 	GFX_clear(screen);
 	Kids_text(screen, font.large, "Checking the update", COLOR_WHITE, screen->w/2, screen->h/2);
@@ -219,25 +221,22 @@ static int Kids_runUpdate(SDL_Surface* screen) {
 	if (!Kids_fileMatches(KIDS_UPDATE_PART, &u)) {
 		unlink(KIDS_UPDATE_PART);
 		Kids_ask(screen, "The download is damaged", "Nothing was changed. Try again.", NULL);
-		return 0;
+		return;
 	}
 	if (rename(KIDS_UPDATE_PART, KIDS_UPDATE_ZIP)) {
 		unlink(KIDS_UPDATE_PART);
 		Kids_ask(screen, "Not saved", "The card could not be written.", NULL);
-		return 0;
+		return;
 	}
 	sync();
 	PWR_powerOff(1); // the start file installs it
-	return 0;
 }
 
-// returns 1 to open the settings
-static int Kids_update(SDL_Surface* screen) {
-	int settings = Kids_runUpdate(screen);
+void Kids_update(SDL_Surface* screen) {
+	Kids_runUpdate(screen);
 	// PWR_update() was not running, so tell it there was input, or it would go to sleep right away
 	PAD_reset();
 	pad.is_pressed = BTN_A;
 	PWR_update(NULL, NULL, NULL, Kids_afterSleep);
 	PAD_reset();
-	return settings;
 }

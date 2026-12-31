@@ -2,7 +2,7 @@
 
 A simple and safe game menu for handing a retro handheld to a kid. Built on [NextUI](https://github.com/LoveRetro/NextUI). Built for the Anbernic RG40XX V; the H uses the same files.
 
-**Status: 0.3.1, a test release.** 0.3.0 works on a real RG40XX V. 0.3.1 fixes what that test turned up and has only been tested in emulation so far.
+**Status: 0.3.2, a test release.** 0.3.1 runs on a real RG40XX V, and so does updating over Wi-Fi. 0.3.2 has only been tested in emulation so far.
 
 ![Welcome, game list, colours, game menu, adult menu and updates](docs/screens.png)
 
@@ -14,7 +14,7 @@ A simple and safe game menu for handing a retro handheld to a kid. Built on [Nex
 - MENU on the game list opens a colour picker for the menus.
 - Volume, brightness, sleep and resume after power-off still work.
 
-Adults get in with a hidden button combination and a code, see the guide. Adult mode has updates over Wi-Fi, NextUI's settings, a button test and stick calibration.
+Adults get in with a hidden button combination and a code, see the guide. That opens one menu with everything: all settings, Wi-Fi, updates, tools, a button test and stick calibration. MENU on the game list opens it again.
 
 It is a software lock. Someone who takes the cards out can get around it.
 

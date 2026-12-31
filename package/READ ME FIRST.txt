@@ -51,7 +51,7 @@ Quit the game before switching off for the update.
 
 
 CHECK BEFORE YOU HAND IT OVER
-[ ] The home screen shows only systems and games. No Tools.
+[ ] The home screen shows only systems and games.
 [ ] MENU in a game shows only Continue and Quit.
 [ ] Save inside a game, quit, open it again: the save is there.
 [ ] POWER sleeps and wakes. Holding it switches off, and the game resumes.
@@ -61,7 +61,7 @@ CHECK BEFORE YOU HAND IT OVER
 
 WELCOME PAGES
 The first start shows three pages about the buttons. Adult mode can show them again
-with "Welcome at next start".
+with "Code and welcome", "Welcome at next start".
 
 
 COLOURS
@@ -71,15 +71,22 @@ MENU on the game list opens the colour picker. Kids can use it too.
 ADULT MODE
 On the game list, hold L1 + R2 + SELECT + X together for one second.
 Enter the code: 1337. Up and down change a digit, left and right move, A confirms.
+This opens one menu with everything in it. Left and right change a value,
+A opens or changes, B goes back.
 - Lock now: back to kids mode. Sleep and switching off lock it too.
 - Kids mode: off keeps the handheld unlocked until you turn it on again.
 - Updates: looks for a newer KidsUI over Wi-Fi, and installs it if you agree.
-- Settings and Wi-Fi: NextUI's own settings. Wi-Fi is under Network.
-- Button test: press everything once. Hold any button for 3 seconds to leave.
-- Stick calibration: for a new or drifting stick.
-- Change code: do this if the kid knows about 1337.
+- Network and Bluetooth: Wi-Fi setup is under Network.
+- Display, System, Appearance: brightness, volume, sleep, time, colours, font.
+- Controls: the button test (press everything once, hold any button for 3
+  seconds to leave) and stick calibration, for a new or drifting stick.
+- Code and welcome: change the code if the kid knows about 1337, or show the
+  welcome pages again.
+- In-Game: messages shown during a game.
+- Tools: clock, files and other extras. The menu comes back afterwards.
 - Open Anbernic menu: restarts into it once.
-B goes to the game list with all normal options. MENU opens adult mode again.
+B goes to the game list. MENU there opens the menu again. With kids mode off,
+MENU always opens it.
 
 Forgot the code? Put the TF2 card in a PC and delete
    .userdata/shared/kidsui-code.txt     (the code is 1337 again)

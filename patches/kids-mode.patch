@@ -1,8 +1,8 @@
 diff --git a/skeleton/SYSTEM/h700/paks/MinUI.pak/launch.sh b/skeleton/SYSTEM/h700/paks/MinUI.pak/launch.sh
-index 192e686..9e77395 100755
+index 192e686..7003596 100755
 --- a/skeleton/SYSTEM/h700/paks/MinUI.pak/launch.sh
 +++ b/skeleton/SYSTEM/h700/paks/MinUI.pak/launch.sh
-@@ -8,6 +8,37 @@ export PLATFORM="h700"
+@@ -8,6 +8,39 @@ export PLATFORM="h700"
  h700_mount_sdcard
  
  export SDCARD_PATH="$COMPAT_SDCARD_PATH"
@@ -37,10 +37,12 @@ index 192e686..9e77395 100755
 +# left over from KidsUI 0.2 and older
 +[ -d "$SDCARD_PATH/.system/rg35xxplus" ] && rm -rf "$SDCARD_PATH/.system/rg35xxplus" &
 +rm -f "$SDCARD_PATH/kidsui-update.part"
++# KidsUI has its own button test, and updates do not clear Tools
++rm -rf "$SDCARD_PATH/Tools/h700/Input.pak"
  export BIOS_PATH="$SDCARD_PATH/Bios"
  export ROMS_PATH="$SDCARD_PATH/Roms"
  export SAVES_PATH="$SDCARD_PATH/Saves"
-@@ -50,6 +81,7 @@ mkdir -p "$LOGS_PATH"
+@@ -50,6 +83,7 @@ mkdir -p "$LOGS_PATH"
  mkdir -p "$HOOKS_PATH"
  mkdir -p "$SHARED_USERDATA_PATH/.minui"
  echo "launch: starting $(date)" > "$LAUNCH_LOG"
@@ -48,7 +50,7 @@ index 192e686..9e77395 100755
  
  . "$SYSTEM_PATH/bin/h700-device.sh"
  h700_export_device
-@@ -130,9 +162,31 @@ parse_hook_cmd() {
+@@ -130,9 +164,33 @@ parse_hook_cmd() {
  
  #######################################
  
@@ -57,8 +59,9 @@ index 192e686..9e77395 100755
  # kill show2.elf if running
  killall -9 show2.elf > /dev/null 2>&1 || true
  
-+# KidsUI: tools open in adult mode only. Sleep locks again, also while a tool is open: NextUI pauses
-+# keymon.elf for as long as it sleeps, so that is the sign. The tool is closed after waking up.
++# KidsUI: the adult menu and its tools open in adult mode only. Sleep locks again, also while they are open:
++# NextUI pauses keymon.elf for as long as it sleeps, so that is the sign. They are closed after waking up.
++# Kids mode can be switched on inside the menu, so this runs with it off too and checks then.
 +kids_asleep() { grep -qs "(keymon.elf) T" /proc/[0-9]*/stat; }
 +# -9: SDL turns the ordinary signal into "switch the handheld off"
 +kids_guard() {
@@ -66,6 +69,7 @@ index 192e686..9e77395 100755
 +		kids_asleep || continue
 +		rm -f /tmp/kidsui-adult
 +		while kids_asleep; do sleep 1; done
++		[ -f "$KIDS_SHARED/enable-kids-mode" ] || continue
 +		TOOLS=
 +		for proc in /proc/[0-9]*; do
 +			case "$(readlink "$proc/exe") $(readlink "$proc/cwd")/" in
@@ -80,13 +84,13 @@ index 192e686..9e77395 100755
  EXEC_PATH="/tmp/nextui_exec"
  NEXT_PATH="/tmp/next"
  touch "$EXEC_PATH" && sync
-@@ -148,7 +202,12 @@ while [ -f "$EXEC_PATH" ]; do
+@@ -148,7 +206,12 @@ while [ -f "$EXEC_PATH" ]; do
  		CMD="$(cat "$NEXT_PATH")"
  		parse_hook_cmd "$CMD"
  		"$SYSTEM_PATH/bin/run_hooks.sh" pre-launch.d
 +		GUARD=
 +		case "$CMD" in
-+			*/Tools/*) if [ -f "$KIDS_SHARED/enable-kids-mode" ]; then kids_guard & GUARD=$!; fi ;;
++			*/Tools/*) kids_guard & GUARD=$! ;;
 +		esac
  		eval "$CMD"
 +		[ -n "$GUARD" ] && kill "$GUARD" 2>/dev/null
@@ -196,7 +200,7 @@ index 3c786b9..61b22ad 100644
  			if (button->mod) item->value += LOCAL_BUTTON_COUNT;
  		}
 diff --git a/workspace/all/minarch/ma_input.c b/workspace/all/minarch/ma_input.c
-index 3233b21..299e146 100644
+index 3233b21..d67c676 100644
 --- a/workspace/all/minarch/ma_input.c
 +++ b/workspace/all/minarch/ma_input.c
 @@ -27,16 +27,6 @@ void input_poll_callback(void) {
@@ -226,6 +230,16 @@ index 3233b21..299e146 100644
  		ButtonMapping* mapping = &config.shortcuts[i];
  		int btn = 1 << mapping->local;
  		if (btn==BTN_NONE) continue; // not bound
+@@ -201,7 +192,8 @@ void input_poll_callback(void) {
+ 		int btn = 1 << mapping->local;
+ 		if (btn==BTN_NONE) continue; // present buttons can still be unbound
+ 		if (mapping->local >= 0 && mapping->local < LOCAL_BUTTON_COUNT && (consumed_mask >> mapping->local) & 1) continue;
+-		if (gamepad_type==0) {
++		// N64 games get the exact stick position (below), so there the stick must not press the D-pad as well
++		if (gamepad_type==0 && !exactMatch((char*)core.tag, "N64")) {
+ 			switch(btn) {
+ 				case BTN_DPAD_UP:    btn = BTN_UP;    break;
+ 				case BTN_DPAD_DOWN:  btn = BTN_DOWN;  break;
 diff --git a/workspace/all/minarch/ma_internal.h b/workspace/all/minarch/ma_internal.h
 index b296776..8a066ee 100644
 --- a/workspace/all/minarch/ma_internal.h
@@ -481,7 +495,7 @@ index 82b5d4c..c4b6287 100644
  	// restore options
  	Config_load(); // before init?
 diff --git a/workspace/all/nextui/nextui.c b/workspace/all/nextui/nextui.c
-index 90c5673..2d0482e 100644
+index 90c5673..ab20be6 100644
 --- a/workspace/all/nextui/nextui.c
 +++ b/workspace/all/nextui/nextui.c
 @@ -10,6 +10,7 @@
@@ -496,11 +510,25 @@ index 90c5673..2d0482e 100644
  static int should_resume = 0; // set to 1 on BTN_RESUME but only if can_resume==1
  static int has_preview = 0;
  static int simple_mode = 0;
-+static int kids_mode = 0; // no Tools, no quick menu, no game switcher, no save state resume
++static int kids_mode = 0; // no game switcher, no save state resume, MENU only picks a colour
  static int switcher_selected = 0;
  static char slot_path[256];
  static char preview_path[256];
-@@ -1130,6 +1132,7 @@ static void readyResumePath(char* rom_path, int type) {
+@@ -872,12 +874,7 @@ static Array* getRoot(void) {
+     // Move entries to root
+ 	Array_yoink(root, entries);
+ 
+-	// Add tools if applicable
+-    if (hasTools() && CFG_getShowTools() && !simple_mode) {
+-		char tools_path[256];
+-		snprintf(tools_path, sizeof(tools_path), "%s/Tools/%s", SDCARD_PATH, PLATFORM);
+-        Array_push(root, Entry_new(tools_path, ENTRY_DIR));
+-    }
++	// KidsUI: no Tools folder here, the tools are in the adult menu
+ 
+     return root;
+ }
+@@ -1130,6 +1127,7 @@ static void readyResumePath(char* rom_path, int type) {
  	char* tmp;
  	can_resume = 0;
  	has_preview = 0;
@@ -508,7 +536,7 @@ index 90c5673..2d0482e 100644
  	char path[256];
  	strcpy(path, rom_path);
  
-@@ -2245,6 +2248,8 @@ void cleanupImageLoaderPool() {
+@@ -2245,6 +2243,8 @@ void cleanupImageLoaderPool() {
  }
  ///////////////////////////////////////
  
@@ -517,7 +545,7 @@ index 90c5673..2d0482e 100644
  int main (int argc, char *argv[]) {
  	// LOG_info("time from launch to:\n");
  	// unsigned long main_begin = SDL_GetTicks();
-@@ -2252,7 +2257,9 @@ int main (int argc, char *argv[]) {
+@@ -2252,7 +2252,9 @@ int main (int argc, char *argv[]) {
  
  	if (autoResume()) return 0; // nothing to do
  
@@ -528,16 +556,17 @@ index 90c5673..2d0482e 100644
  
  	LOG_info("NextUI\n");
  	InitSettings();
-@@ -2286,6 +2293,8 @@ int main (int argc, char *argv[]) {
+@@ -2286,6 +2288,9 @@ int main (int argc, char *argv[]) {
  		currentScreen = SCREEN_GAMESWITCHER;
  	}
  
 +	if (kids_mode) currentScreen = SCREEN_GAMELIST;
++	if (currentScreen == SCREEN_QUICKMENU) currentScreen = SCREEN_GAMELIST; // KidsUI has no quick menu
 +
  	// add a nice fade into the game switcher
  	if(currentScreen == SCREEN_GAMESWITCHER)
  		lastScreen = SCREEN_GAME;
-@@ -2323,6 +2332,11 @@ int main (int argc, char *argv[]) {
+@@ -2323,6 +2328,11 @@ int main (int argc, char *argv[]) {
  	static int globallpillW = 0;
  	SDL_UnlockMutex(animMutex);
  
@@ -549,15 +578,16 @@ index 90c5673..2d0482e 100644
  	//LOG_info("Start time time %ims\n",SDL_GetTicks());
  	while (!quit) {
  		GFX_startFrame();
-@@ -2335,6 +2349,20 @@ int main (int argc, char *argv[]) {
+@@ -2335,6 +2345,21 @@ int main (int argc, char *argv[]) {
  
  		PWR_update(&dirty, &show_setting, NULL, NULL);
  
-+		int kids_colours_only = kids_mode && currentScreen==SCREEN_GAMELIST && PAD_tappedMenu(now);
-+		if (kids_colours_only || Kids_combo(now) || (adult_mode && currentScreen==SCREEN_GAMELIST && PAD_tappedMenu(now))) {
++		// MENU opens the colours for kids and the adult menu for everyone else, the combo always the adult menu
++		int menu_tapped = currentScreen==SCREEN_GAMELIST && PAD_tappedMenu(now);
++		if (menu_tapped || Kids_combo(now)) {
 +			GFX_clearLayers(LAYER_ALL);
-+			if (kids_colours_only) Kids_pickColour(screen);
-+			else if (Kids_open(screen)) break; // a tool was chosen, launch.sh opens it
++			if (menu_tapped && kids_mode) Kids_pickColour(screen);
++			else if (Kids_open(screen)) break; // launch.sh opens the menu
 +			PAD_reset();
 +			GFX_clearLayers(LAYER_ALL);
 +			lastScreen = SCREEN_OFF;
@@ -570,33 +600,40 @@ index 90c5673..2d0482e 100644
  		// user-assignable buttons, handled before the per-screen input so they work
  		// from the game list, the game switcher and the quick menu alike.
  		// skipped while the brightness/volume overlay owns input, same as L1/R1 below.
-@@ -2494,7 +2522,7 @@ int main (int argc, char *argv[]) {
+@@ -2494,17 +2519,7 @@ int main (int argc, char *argv[]) {
  			}
  		}
  		else {
 -			if (PAD_tappedMenu(now)) {
-+			if (!kids_mode && !adult_mode && PAD_tappedMenu(now)) {
- 				currentScreen = SCREEN_QUICKMENU;
- 				qm_col = 0;
- 				qm_row = 0;
-@@ -2504,7 +2532,7 @@ int main (int argc, char *argv[]) {
- 				folderbgchanged = 1; // The background painting code is a clusterfuck, just force a repaint here
- 				if (!HAS_POWER_BUTTON && !simple_mode) PWR_enableSleep();
- 			}
+-				currentScreen = SCREEN_QUICKMENU;
+-				qm_col = 0;
+-				qm_row = 0;
+-				qm_shift = 0;
+-				qm_slot = 0;
+-				dirty = 1;
+-				folderbgchanged = 1; // The background painting code is a clusterfuck, just force a repaint here
+-				if (!HAS_POWER_BUTTON && !simple_mode) PWR_enableSleep();
+-			}
 -			else if (PAD_tappedSelect(now)) {
-+			else if (!kids_mode && PAD_tappedSelect(now)) {
++			if (!kids_mode && PAD_tappedSelect(now)) {
  				currentScreen = SCREEN_GAMESWITCHER;
  				switcher_selected = 0;
  				dirty = 1;
-@@ -3049,6 +3077,8 @@ int main (int argc, char *argv[]) {
+@@ -3049,11 +3064,9 @@ int main (int argc, char *argv[]) {
  
  				// buttons
  				if (show_setting && !GetHDMI()) GFX_blitHardwareHints(screen, show_setting);
+-				else if (can_resume) GFX_blitButtonGroup((char*[]){ "X","RESUME",  NULL }, 0, screen, 0);
+-				else GFX_blitButtonGroup((char*[]){
+-					BTN_SLEEP==BTN_POWER?"POWER":"MENU",
+-					BTN_SLEEP==BTN_POWER||simple_mode?"SLEEP":"INFO",
+-					NULL }, 0, screen, 0);
 +				else if (adult_mode) GFX_blitButtonGroup((char*[]){ "MENU","ADULT MODE", NULL }, 0, screen, 0);
 +				else if (kids_mode) GFX_blitButtonGroup((char*[]){ "MENU","COLOURS", NULL }, 0, screen, 0);
- 				else if (can_resume) GFX_blitButtonGroup((char*[]){ "X","RESUME",  NULL }, 0, screen, 0);
- 				else GFX_blitButtonGroup((char*[]){
- 					BTN_SLEEP==BTN_POWER?"POWER":"MENU",
++				else GFX_blitButtonGroup((char*[]){ "MENU","SETTINGS", NULL }, 0, screen, 0);
+ 
+ 				if (total==0) {
+ 					if (stack->count>1) {
 diff --git a/workspace/all/settings/menu.cpp b/workspace/all/settings/menu.cpp
 index b17a0ca..27f6a16 100644
 --- a/workspace/all/settings/menu.cpp
@@ -620,10 +657,135 @@ index b17a0ca..27f6a16 100644
              // this sadly doesnt work with std::any
              // auto it = std::find(values.cbegin(), values.cend(), on_get());
 diff --git a/workspace/all/settings/settings.cpp b/workspace/all/settings/settings.cpp
-index f9f7404..81fbad5 100644
+index f9f7404..07ae4e9 100644
 --- a/workspace/all/settings/settings.cpp
 +++ b/workspace/all/settings/settings.cpp
-@@ -681,18 +681,12 @@ int main(int argc, char *argv[])
+@@ -8,11 +8,14 @@ extern "C"
+ #include "displaycal.h"
+ #include "ra_auth.h"
+ #include "ra_sync.h"
++#include "kids.h"
+ }
+ 
+ #include <csignal>
+ #include <cstdlib>
++#include <cstring>
+ #include <dirent.h>
++#include <unistd.h>
+ #include <fstream>
+ #include <memory>
+ #include <sstream>
+@@ -67,6 +70,69 @@ struct Context
+     bool appManagesHints = false;
+ };
+ 
++// KidsUI: this program is the adult menu. Below are the parts of it that NextUI's settings do not have.
++
++// every tool on the card except this menu and NextUI's button test, KidsUI has its own. name and folder
++static std::vector<std::pair<std::string, std::string>> enumerateTools()
++{
++    std::vector<std::pair<std::string, std::string>> tools;
++    DIR *dir = opendir(TOOLS_PATH);
++    if (!dir)
++        return tools;
++    struct dirent *ent;
++    while ((ent = readdir(dir)) != NULL) {
++        std::string file = ent->d_name;
++        if (file[0] == '.' || file.size() <= 4 || file.compare(file.size() - 4, 4, ".pak") != 0)
++            continue;
++        std::string name = file.substr(0, file.size() - 4);
++        std::string path = std::string(TOOLS_PATH) + "/" + file;
++        if (name == "Settings" || name == "Input" || access((path + "/launch.sh").c_str(), F_OK) != 0)
++            continue;
++        tools.push_back({name, path});
++    }
++    closedir(dir);
++    std::sort(tools.begin(), tools.end());
++    return tools;
++}
++
++static void setKidsMode(bool on)
++{
++    if (on) {
++        Kids_unlock(); // first, so it is never locked while this menu is open
++        putFile((char *)KIDS_MODE_PATH, (char *)"1");
++    }
++    else {
++        unlink(KIDS_MODE_PATH);
++        Kids_lock();
++    }
++    sync();
++}
++
++static void setWelcome(bool on)
++{
++    if (on)
++        putFile((char *)KIDS_WELCOME_PATH, (char *)"1");
++    else
++        unlink(KIDS_WELCOME_PATH);
++    sync();
++}
++
++static void changeCode(SDL_Surface *screen)
++{
++    char a[5], b[5];
++    if (!Kids_enterCode(screen, "New code", a, 0))
++        return;
++    if (!Kids_enterCode(screen, "Same code again", b, 0))
++        return;
++    if (strcmp(a, b)) {
++        Kids_ask(screen, "The codes are different", "The old code still works.", NULL);
++        return;
++    }
++    putFile((char *)KIDS_CODE_PATH, a);
++    sync();
++    Kids_ask(screen, "Code changed", "Write it down somewhere safe.", NULL);
++}
++
+ // This is all the MinUiSettings stuff, for now just copied over from the old settings app
+ 
+ static const std::vector<std::any> colors = {
+@@ -474,7 +540,17 @@ int main(int argc, char *argv[])
+                 makeColorOpener(picker, def.id, def.name), picker});
+         }
+ 
++        // for the items that open one of KidsUI's own full screens
++        auto makeScreenOpener = [&ctx](void (*open)(SDL_Surface *)) -> MenuListCallback {
++            return [&ctx, open](AbstractMenuItem &) -> InputReactionHint {
++                open(ctx.screen);
++                ctx.dirty = 1;
++                return NoOp;
++            };
++        };
++
+         std::vector<AbstractMenuItem *> appearanceItems;
++        appearanceItems.push_back(new MenuItem{ListItemType::Button, "Colours", "One colour for the menus, the same choice kids have", makeScreenOpener(Kids_pickColour)});
+         auto fonts = enumerateFonts();
+         std::vector<std::any> font_values;
+         std::vector<std::string> font_labels;
+@@ -522,10 +598,6 @@ int main(int argc, char *argv[])
+             []() -> std::any { return CFG_getShowRecents(); },
+             [](const std::any &value) { CFG_setShowRecents(std::any_cast<bool>(value)); },
+             []() { CFG_setShowRecents(CFG_DEFAULT_SHOWRECENTS);}});
+-        appearanceItems.push_back(new MenuItem{ListItemType::Generic, "Show Tools", "Show \"Tools\" menu entry in game list.", {false, true}, on_off,
+-            []() -> std::any { return CFG_getShowTools(); },
+-            [](const std::any &value) { CFG_setShowTools(std::any_cast<bool>(value)); },
+-            []() { CFG_setShowTools(CFG_DEFAULT_SHOWTOOLS);}});
+         appearanceItems.push_back(new MenuItem{ListItemType::Generic, "Show game art", "Show game artwork in the main menu", {false, true}, on_off,
+             []() -> std::any { return CFG_getShowGameArt(); },
+             [](const std::any &value) { CFG_setShowGameArt(std::any_cast<bool>(value)); },
+@@ -658,8 +730,8 @@ int main(int argc, char *argv[])
+             { CFG_setHaptics(std::any_cast<bool>(value)); },
+             []() { CFG_setHaptics(CFG_DEFAULT_HAPTICS);}},
+             new MenuItem{ListItemType::Generic, "Default view", "The initial view to show on boot",
+-            {(int)SCREEN_GAMELIST, (int)SCREEN_GAMESWITCHER, (int)SCREEN_QUICKMENU},
+-            {"Content List","Game Switcher","Quick Menu"},
++            {(int)SCREEN_GAMELIST, (int)SCREEN_GAMESWITCHER},
++            {"Content List","Game Switcher"},
+             []() -> std::any { return CFG_getDefaultView(); },
+             [](const std::any &value){ CFG_setDefaultView(std::any_cast<int>(value)); },
+             []() { CFG_setDefaultView(CFG_DEFAULT_VIEW);}},
+@@ -681,18 +753,12 @@ int main(int argc, char *argv[])
              { return std::string(TIME_getCurrentTimezone()); }, [](const std::any &value)
              { TIME_setCurrentTimezone(std::any_cast<std::string>(value).c_str()); },
              []() { TIME_setCurrentTimezone("Asia/Shanghai");}}, // default from Stock
@@ -644,7 +806,7 @@ index f9f7404..81fbad5 100644
              new MenuItem{ListItemType::Generic, "Use extracted file name", "Use the extracted file name instead of the archive name.\nOnly applies to cores that do not handle archives natively", {false, true}, on_off,
              []() -> std::any{ return CFG_getUseExtractedFileName(); },
              [](const std::any &value){ CFG_setUseExtractedFileName(std::any_cast<bool>(value)); },
-@@ -854,14 +848,6 @@ int main(int argc, char *argv[])
+@@ -854,14 +920,6 @@ int main(int argc, char *argv[])
  
          auto notificationsMenu = new MenuList(MenuItemType::Fixed, "Notifications",
          {
@@ -659,7 +821,7 @@ index f9f7404..81fbad5 100644
              new MenuItem{ListItemType::Generic, "Screenshots", "Show notification when taking a screenshot", {false, true}, on_off,
              []() -> std::any { return CFG_getNotifyScreenshot(); },
              [](const std::any &value) { CFG_setNotifyScreenshot(std::any_cast<bool>(value)); },
-@@ -1094,7 +1080,7 @@ int main(int argc, char *argv[])
+@@ -1094,7 +1152,7 @@ int main(int argc, char *argv[])
  
          auto minarchMenu = new MenuList(MenuItemType::List, "In-Game",
          {
@@ -668,7 +830,7 @@ index f9f7404..81fbad5 100644
              new MenuItem{ListItemType::Generic, "RetroAchievements", "Achievement tracking settings", {}, {}, nullptr, nullptr, DeferToSubmenu, retroAchievementsMenu},
          });
  
-@@ -1113,14 +1099,13 @@ int main(int argc, char *argv[])
+@@ -1113,14 +1171,13 @@ int main(int argc, char *argv[])
  
          auto aboutMenu = new MenuList(MenuItemType::Fixed, "About",
          {
@@ -690,7 +852,7 @@ index f9f7404..81fbad5 100644
              []() -> std::any {
                  return std::string(PLAT_getModel()); }
              },
-@@ -1130,9 +1115,6 @@ int main(int argc, char *argv[])
+@@ -1130,37 +1187,99 @@ int main(int argc, char *argv[])
                  PLAT_getOsVersionInfo(osver, 128);
                  return std::string(osver); }
              },
@@ -700,15 +862,123 @@ index f9f7404..81fbad5 100644
          });
  
          MenuList *buttonMenu = buildFnButtonMenu(); // nullptr if this device has none
-@@ -1150,7 +1132,7 @@ int main(int argc, char *argv[])
-         if(buttonMenu)
-             mainItems.push_back(new MenuItem{ListItemType::Generic, "Assignments", "Customize button assignments", {}, {}, nullptr, nullptr, DeferToSubmenu, buttonMenu});
+ 
++        // the one adult menu, most used first
++        auto controlsMenu = new MenuList(MenuItemType::Fixed, "Controls",
++        {
++            new MenuItem{ListItemType::Button, "Button test", "Press every button and see it light up", makeScreenOpener(Kids_buttonTest)},
++            new MenuItem{ListItemType::Button, "Stick calibration", "Set the middle and the edges of the stick", makeScreenOpener(Kids_calibrate)},
++        });
++
++        std::vector<AbstractMenuItem*> codeItems = {
++            new MenuItem{ListItemType::Button, "Change code", "The four digits that open this menu",
++            [&ctx](AbstractMenuItem &) -> InputReactionHint {
++                changeCode(ctx.screen);
++                ctx.dirty = 1;
++                return NoOp;
++            }},
++        };
++        if (Kids_hasWelcome()) // the pictures only fit some models
++            codeItems.push_back(new MenuItem{ListItemType::Generic, "Welcome at next start", "Show the pages that explain the buttons", {false, true}, on_off,
++            []() -> std::any { return exists((char *)KIDS_WELCOME_PATH) != 0; },
++            [](const std::any &value) { setWelcome(std::any_cast<bool>(value)); },
++            nullptr,
++            [](AbstractMenuItem &item) -> InputReactionHint {
++                setWelcome(!exists((char *)KIDS_WELCOME_PATH));
++                dynamic_cast<MenuItem &>(item).reselect();
++                return NoOp;
++            }});
++        auto codeMenu = new MenuList(MenuItemType::Fixed, "Code and welcome", codeItems);
++
++        // submenu items take no values: a Fixed list reads the value of every item, so it must have one
+         std::vector<AbstractMenuItem*> mainItems = {
+-            new MenuItem{ListItemType::Generic, "Appearance", "UI customization", {}, {}, nullptr, nullptr, DeferToSubmenu, appearanceMenu},
+-            new MenuItem{ListItemType::Generic, "Display", "", {}, {}, nullptr, nullptr, DeferToSubmenu, displayMenu},
+-            new MenuItem{ListItemType::Generic, "System", "", {}, {}, nullptr, nullptr, DeferToSubmenu, systemMenu},
++            new MenuItem{ListItemType::Button, "Lock now", "Close this menu and lock kids mode again",
++            [](AbstractMenuItem &) -> InputReactionHint {
++                putFile((char *)KIDS_MODE_PATH, (char *)"1");
++                Kids_lock();
++                sync();
++                appQuit = true;
++                return NoOp;
++            }},
++            new MenuItem{ListItemType::Generic, "Kids mode", "On: kids only get the games, adults need the code", {false, true}, on_off,
++            []() -> std::any { return Kids_isOn() != 0; },
++            [](const std::any &value) { setKidsMode(std::any_cast<bool>(value)); },
++            nullptr,
++            [](AbstractMenuItem &item) -> InputReactionHint {
++                setKidsMode(!Kids_isOn());
++                dynamic_cast<MenuItem &>(item).reselect();
++                return NoOp;
++            }},
++            new MenuItem{ListItemType::Button, "Updates", "Look for a newer KidsUI over Wi-Fi", makeScreenOpener(Kids_update)},
+         };
+ 
+-        if(deviceInfo.hasMuteToggle())
+-            mainItems.push_back(new MenuItem{ListItemType::Generic, "FN switch", "FN switch settings", {}, {}, nullptr, nullptr, DeferToSubmenu,
+-                new MenuList(MenuItemType::Fixed, "FN Switch", muteItems)});
++        if(deviceInfo.hasWifi())
++            mainItems.push_back(new MenuItem{ListItemType::Button, "Network", "Wi-Fi setup", DeferToSubmenu, new Wifi::Menu(appQuit, ctx.dirty)});
+ 
+-        if(buttonMenu)
+-            mainItems.push_back(new MenuItem{ListItemType::Generic, "Assignments", "Customize button assignments", {}, {}, nullptr, nullptr, DeferToSubmenu, buttonMenu});
++        if(deviceInfo.hasBluetooth())
++            mainItems.push_back(new MenuItem{ListItemType::Button, "Bluetooth", "Headphones and controllers", DeferToSubmenu, new Bluetooth::Menu(appQuit, ctx.dirty)});
  
 -        mainItems.push_back(new MenuItem{ListItemType::Generic, "In-Game", "In-game settings for MinArch", {}, {}, nullptr, nullptr, DeferToSubmenu, minarchMenu});
-+        mainItems.push_back(new MenuItem{ListItemType::Generic, "In-Game", "Messages shown during a game", {}, {}, nullptr, nullptr, DeferToSubmenu, minarchMenu});
++        mainItems.push_back(new MenuItem{ListItemType::Button, "Display", "Brightness and colour of the screen", DeferToSubmenu, displayMenu});
++        mainItems.push_back(new MenuItem{ListItemType::Button, "System", "Volume, sleep, clock and time zone", DeferToSubmenu, systemMenu});
++        mainItems.push_back(new MenuItem{ListItemType::Button, "Appearance", "Colours, font and what the game list shows", DeferToSubmenu, appearanceMenu});
  
-         if(deviceInfo.hasWifi())
-             mainItems.push_back(new MenuItem{ListItemType::Generic, "Network", "", {}, {}, nullptr, nullptr, DeferToSubmenu, new Wifi::Menu(appQuit, ctx.dirty)});
+-        if(deviceInfo.hasWifi())
+-            mainItems.push_back(new MenuItem{ListItemType::Generic, "Network", "", {}, {}, nullptr, nullptr, DeferToSubmenu, new Wifi::Menu(appQuit, ctx.dirty)});
++        if(deviceInfo.hasMuteToggle())
++            mainItems.push_back(new MenuItem{ListItemType::Button, "FN switch", "What the FN switch changes", DeferToSubmenu,
++                new MenuList(MenuItemType::Fixed, "FN Switch", muteItems)});
+ 
+-        if(deviceInfo.hasBluetooth())
+-            mainItems.push_back(new MenuItem{ListItemType::Generic, "Bluetooth", "", {}, {}, nullptr, nullptr, DeferToSubmenu, new Bluetooth::Menu(appQuit, ctx.dirty)});
++        if(buttonMenu)
++            mainItems.push_back(new MenuItem{ListItemType::Button, "Assignments", "Customise button assignments", DeferToSubmenu, buttonMenu});
++
++        mainItems.push_back(new MenuItem{ListItemType::Button, "Controls", "Check the buttons and the stick", DeferToSubmenu, controlsMenu});
++        mainItems.push_back(new MenuItem{ListItemType::Button, "Code and welcome", "The adult code and the welcome pages", DeferToSubmenu, codeMenu});
++        mainItems.push_back(new MenuItem{ListItemType::Button, "In-Game", "Messages shown during a game", DeferToSubmenu, minarchMenu});
++
++        std::vector<AbstractMenuItem*> toolItems;
++        for (const auto &tool : enumerateTools()) {
++            std::string path = tool.second;
++            toolItems.push_back(new MenuItem{ListItemType::Button, tool.first, "",
++            [path](AbstractMenuItem &) -> InputReactionHint {
++                // Settings.pak/launch.sh runs it and then opens this menu again
++                putFile((char *)KIDS_TOOL_PATH, (char *)path.c_str());
++                appQuit = true;
++                return NoOp;
++            }});
++        }
++        if (!toolItems.empty())
++            mainItems.push_back(new MenuItem{ListItemType::Button, "Tools", "Clock, files and other extras", DeferToSubmenu,
++                new MenuList(MenuItemType::Fixed, "Tools", toolItems)});
+ 
+-        mainItems.push_back(new MenuItem{ListItemType::Generic, "About", "", {}, {}, nullptr, nullptr, DeferToSubmenu, aboutMenu});
++        mainItems.push_back(new MenuItem{ListItemType::Button, "Open Anbernic menu", "Restart once into the maker's own menu", makeScreenOpener(Kids_openAnbernic)});
++        mainItems.push_back(new MenuItem{ListItemType::Button, "About", "Version and licences", DeferToSubmenu, aboutMenu});
+ 
+-        ctx.menu = new MenuList(MenuItemType::List, "Main", mainItems);
++        ctx.menu = new MenuList(MenuItemType::Fixed, "Main", mainItems);
+ 
+         SDL_Surface* bgbmp = IMG_Load(SDCARD_PATH "/bg.png");
+         SDL_Surface* convertedbg = SDL_ConvertSurfaceFormat(bgbmp, SDL_PIXELFORMAT_RGB565, 0);
+@@ -1191,6 +1310,8 @@ int main(int argc, char *argv[])
+             ctx.menu->handleInput(ctx.dirty, appQuit);
+ 
+             PWR_update(&ctx.dirty, &ctx.show_setting, nullptr, nullptr);
++            if (Kids_isLocked()) // sleep locks: the adult menu never stays open
++                appQuit = true;
+ 
+             int is_online = PWR_isOnline();
+             if (was_online!=is_online)
 diff --git a/workspace/h700/boot/boot.sh b/workspace/h700/boot/boot.sh
 index 287d957..c27f508 100755
 --- a/workspace/h700/boot/boot.sh
@@ -876,7 +1146,7 @@ index ff50de9..919d606 100644
  			else down_repeat_at += 100;
  		}
 diff --git a/workspace/h700/platform/platform.c b/workspace/h700/platform/platform.c
-index 8278a9a..e1fa832 100644
+index 8278a9a..66006d0 100644
 --- a/workspace/h700/platform/platform.c
 +++ b/workspace/h700/platform/platform.c
 @@ -65,6 +65,8 @@ struct input_event {
@@ -905,29 +1175,32 @@ index 8278a9a..e1fa832 100644
  
  			if (event.type == EV_KEY) {
  				if (value > 1)
-@@ -434,22 +437,20 @@ static void poll_evdev_input(uint32_t tick) {
+@@ -434,22 +437,21 @@ static void poll_evdev_input(uint32_t tick) {
  					apply_hat_axis(BTN_ID_DPAD_LEFT, BTN_ID_DPAD_RIGHT, value, tick);
  					continue;
  				}
 -				else if (code == RAW_LSX) {
 -					pad.laxis.x = (value * 32767) / 4096;
+-					PAD_setAnalog(BTN_ID_ANALOG_LEFT, BTN_ID_ANALOG_RIGHT, pad.laxis.x, tick + PAD_REPEAT_DELAY);
+-					continue;
+-				}
+-				else if (code == RAW_LSY) {
+-					pad.laxis.y = (value * 32767) / 4096;
+-					PAD_setAnalog(BTN_ID_ANALOG_UP, BTN_ID_ANALOG_DOWN, pad.laxis.y, tick + PAD_REPEAT_DELAY);
+-					continue;
+-				}
+-				else if (code == RAW_RSX) {
+-					pad.raxis.x = (value * 32767) / 4096;
 +				else if (code == RAW_LSX || code == RAW_LSY) {
 +					int x, y;
 +					Kids_stick(0, &x, &y);
 +					pad.laxis.x = (x * 32767) / 4096;
 +					pad.laxis.y = (y * 32767) / 4096;
- 					PAD_setAnalog(BTN_ID_ANALOG_LEFT, BTN_ID_ANALOG_RIGHT, pad.laxis.x, tick + PAD_REPEAT_DELAY);
--					continue;
--				}
--				else if (code == RAW_LSY) {
--					pad.laxis.y = (value * 32767) / 4096;
- 					PAD_setAnalog(BTN_ID_ANALOG_UP, BTN_ID_ANALOG_DOWN, pad.laxis.y, tick + PAD_REPEAT_DELAY);
++					Kids_directions(&x, &y);
++					PAD_setAnalog(BTN_ID_ANALOG_LEFT, BTN_ID_ANALOG_RIGHT, x, tick + PAD_REPEAT_DELAY);
++					PAD_setAnalog(BTN_ID_ANALOG_UP, BTN_ID_ANALOG_DOWN, y, tick + PAD_REPEAT_DELAY);
  					continue;
  				}
--				else if (code == RAW_RSX) {
--					pad.raxis.x = (value * 32767) / 4096;
--					continue;
--				}
 -				else if (code == RAW_RSY) {
 -					pad.raxis.y = (value * 32767) / 4096;
 +				else if (code == RAW_RSX || code == RAW_RSY) {
