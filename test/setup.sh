@@ -13,7 +13,7 @@ if [ ! -e /proc/sys/fs/binfmt_misc/qemu-arm ]; then # 0.2 cards have some 32-bit
 fi
 if [ ! -d "$R/usr/lib/aarch64-linux-gnu/dri" ]; then
   debootstrap --foreign --arch=arm64 --variant=minbase --components=main,universe \
-    --include=libsdl2-2.0-0,libstdc++6,zlib1g,libgles2,libegl1,libgl1-mesa-dri,libegl-mesa0,libasound2,unzip,procps,psmisc,file,binutils,libpng16-16,libsqlite3-0 jammy "$R" http://ports.ubuntu.com/ubuntu-ports
+    --include=libsdl2-2.0-0,libstdc++6,zlib1g,libgles2,libegl1,libgl1-mesa-dri,libegl-mesa0,libasound2,unzip,procps,psmisc,file,binutils,libpng16-16,libsqlite3-0,libfreetype6,libglib2.0-0 jammy "$R" http://ports.ubuntu.com/ubuntu-ports
   for d in "$R"/var/cache/apt/archives/*.deb; do dpkg -x "$d" "$R" 2>/dev/null || true; done
 fi
 if [ ! -d "$R/usr/lib/arm-linux-gnueabihf" ]; then

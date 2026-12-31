@@ -22,20 +22,13 @@ jobs:
         with: {name: pictures, path: work/n/splash/*.png}
       - name: Card app on fake cards
         run: app/build-app.sh test && sudo python3 app/test/test_wizard.py
-  handheld:
+  test-build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {name: start, parts: install welcome colours}
-          - {name: adult, parts: adult controls}
-          - {name: updates, parts: anbernic updates layouts}
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
-      - run: tools/setup-ubuntu.sh
+      - run: tools/setup-ubuntu.sh build
       - name: Build as released, then with a throwaway key for the update tests
         run: |
           ./build.sh
@@ -46,10 +39,26 @@ jobs:
             [ "$(stat -c %s real/$f.elf)" = "$(stat -c %s work/n/out/$f.elf)" ]
             n=$(cmp -l real/$f.elf work/n/out/$f.elf | wc -l || true); echo "$f: $n bytes differ"; [ "$n" -le 32 ]
           done
+          mkdir -p t/release t/work/n; cp release/KidsUI-*.zip t/release/; cp -r private t/; cp -r work/n/splash t/work/n/
       - name: The version before, for the upgrade test
-        run: curl -fsSL -o release/KidsUI-0.3.1-RG40XX.zip https://github.com/rubble-za/KidsUI/releases/download/v0.3.1/KidsUI-0.3.1-RG40XX.zip
+        run: curl -fsSL -o t/release/KidsUI-0.3.1-RG40XX.zip https://github.com/rubble-za/KidsUI/releases/download/v0.3.1/KidsUI-0.3.1-RG40XX.zip
+      - uses: actions/upload-artifact@v4
+        with: {name: test-build-throwaway-key, path: t, retention-days: 3}
+  handheld:
+    needs: test-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: {part: [install, welcome, colours, adult, controls, anbernic, updates, layouts]}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@v4
+        with: {name: test-build-throwaway-key}
+      - run: tools/setup-ubuntu.sh
       - run: sudo test/setup.sh
-      - run: sudo python3 test/test_handheld.py ${{ matrix.parts }}
+      - run: sudo python3 test/test_handheld.py ${{ matrix.part }}
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: "shots-${{ matrix.name }}", path: "work/shots/*.png\nwork/device.log"}
+        with: {name: "shots-${{ matrix.part }}", path: "work/shots/*.png\nwork/device.log\nwork/cards/tf2/.userdata/h700/logs/*.txt", include-hidden-files: true}
