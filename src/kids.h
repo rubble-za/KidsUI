@@ -55,6 +55,7 @@ void Kids_pickColour(SDL_Surface* screen);
 void Kids_welcome(SDL_Surface* screen);
 int Kids_hasWelcome(void);
 void Kids_update(SDL_Surface* screen);
+void Kids_files(SDL_Surface* screen);
 
 #ifdef __cplusplus
 }

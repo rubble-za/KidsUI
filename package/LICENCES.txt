@@ -9,9 +9,11 @@ NextUI      https://github.com/LoveRetro/NextUI
             NextUI is a fork of MinUI by Shaun Inman.
             Changed for KidsUI: the game list, the game menu, settings, input,
             volume keys, sleep, and the start and install scripts and screens. Added: kids mode,
-            adult mode, button test, stick calibration and signed updates.
+            adult mode, button test, stick calibration, signed updates and file transfer.
 Monocypher  https://github.com/LoupVaillant/Monocypher
             BSD 2-clause or CC0. Checks the signature on updates.
+QR Code     https://github.com/nayuki/QR-Code-generator
+generator   MIT, by Project Nayuki. Draws the code on the File transfer screen.
 
 EMULATORS, unchanged from the NextUI release
 fceumm        GPL 2             https://github.com/libretro/libretro-fceumm

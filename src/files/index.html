@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>KidsUI File transfer</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header>
+<div class="where">
+<h1>File transfer</h1>
+<nav id="crumbs" aria-label="Folder"></nav>
+</div>
+<div id="tools" hidden>
+<button id="upload" type="button" class="main" data-icon="upload">Upload</button>
+<button id="newdir" type="button" class="amber" data-icon="newfolder">New folder</button>
+<button id="movesel" type="button" data-icon="move" hidden>Move selected</button>
+<button id="delsel" type="button" class="red" data-icon="trash" disabled>Delete selected</button>
+</div>
+</header>
+
+<p id="closed" class="banner" role="alert" hidden>The transfer was closed on the handheld. Open File transfer there again, then reload this page.</p>
+
+<section id="failed" class="banner" role="alert" hidden>
+<h2 id="failedtitle"></h2>
+<ul id="failedlist"></ul>
+<div class="row">
+<button id="retryall" type="button" class="main">Retry all</button>
+<button id="dismiss" type="button">Dismiss</button>
+</div>
+</section>
+
+<form id="signin" class="card" hidden>
+<label for="pin">PIN shown on the handheld</label>
+<input id="pin" type="text" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" required>
+<button class="main">Sign in</button>
+<p id="signerr" class="warn" role="alert"></p>
+</form>
+
+<main id="app" class="card" hidden>
+<div class="cardtop">
+<h2>Contents</h2>
+<p id="summary" class="dim"></p>
+</div>
+<p id="hint" class="dim"></p>
+<p id="message" class="warn" role="alert"></p>
+<table>
+<thead><tr>
+<th class="check"><label><input id="all" type="checkbox" aria-label="Select everything"></label></th>
+<th class="name">Name</th><th class="type">Type</th><th class="size">Size</th><th class="acts">Actions</th>
+</tr></thead>
+<tbody id="list"></tbody>
+</table>
+<p id="empty" class="dim" hidden>This folder is empty.</p>
+</main>
+
+<div id="mini" hidden>
+<p class="dim">Keep this page open and the screen on until it is done.</p>
+<span id="minitext"></span>
+<progress id="minibar" max="1" value="0" aria-label="Upload progress"></progress>
+<button id="show" type="button">Show</button>
+</div>
+
+<dialog id="uploads" aria-labelledby="uptitle">
+<div class="cardtop">
+<h2 id="uptitle">Uploads</h2>
+<button id="upclose" type="button" class="icon" data-icon="close" aria-label="Close" title="Close"></button>
+</div>
+<p id="uphint" class="dim"></p>
+<div id="zone">
+<p>Drop files and folders here</p>
+<div class="row">
+<button id="upfiles" type="button" class="main">Choose files</button>
+<button id="updir" type="button">Choose folder</button>
+</div>
+<input id="pickfiles" type="file" multiple hidden>
+<input id="pickdir" type="file" webkitdirectory multiple hidden>
+</div>
+<div id="queue" hidden>
+<div class="row">
+<strong id="total" aria-live="polite"></strong>
+<button id="cancelall" type="button">Cancel all</button>
+</div>
+<progress id="totalbar" max="1" value="0" aria-label="All files"></progress>
+<p id="keep" class="dim">Keep this page open and the screen on until it is done.</p>
+<ul id="items"></ul>
+</div>
+</dialog>
+
+<dialog id="dialog" aria-labelledby="dtitle">
+<h2 id="dtitle"></h2>
+<div id="dbody"></div>
+<div id="dbuttons" class="row"></div>
+</dialog>
+
+<template id="i-home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10"/></svg></template>
+<template id="i-folder"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6l2 3h10v10H3z"/></svg></template>
+<template id="i-newfolder"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6l2 3h10v10H3zM12 11v6M9 14h6"/></svg></template>
+<template id="i-file"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v4h4"/></svg></template>
+<template id="i-upload"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 17v3h16v-3"/></svg></template>
+<template id="i-download"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M4 17v3h16v-3"/></svg></template>
+<template id="i-move"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6l2 3h10v10H3zM9 14h6M12.5 11.5L15 14l-2.500 2.500"/></svg></template>
+<template id="i-rename"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-5L16 4l4 4L9 19zM14 6l4 4"/></svg></template>
+<template id="i-trash"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg></template>
+<template id="i-close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></template>
+<script src="app.js"></script>
+</body>
+</html>

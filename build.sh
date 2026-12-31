@@ -18,8 +18,9 @@ fetch "$W/rcheevos" https://github.com/RetroAchievements/rcheevos.git "$RCHEEVOS
 fetch "$W/libchdr" https://github.com/rtissera/libchdr.git "$LIBCHDR_COMMIT"
 fetch "$W/libretro-common" https://github.com/libretro/libretro-common.git "$LIBRETRO_COMMON_COMMIT"
 fetch "$W/monocypher" https://github.com/LoupVaillant/Monocypher.git "$MONOCYPHER_COMMIT"
+fetch "$W/qrcodegen" https://github.com/nayuki/QR-Code-generator.git "$QRCODEGEN_COMMIT"
 for p in patches/*.patch; do git -C "$W/NextUI" apply "$ROOT/$p"; echo "applied $p"; done
-cp src/kids.h src/kids.c src/kids_screens.c src/kids_colours.c src/kids_welcome.c src/kids_update.c src/kids_key.h "$W/NextUI/workspace/all/common/"; cp src/kids_menu.c "$W/NextUI/workspace/all/nextui/"
+cp src/kids.h src/kids.c src/kids_screens.c src/kids_colours.c src/kids_welcome.c src/kids_update.c src/kids_files.c src/kids_key.h "$W/NextUI/workspace/all/common/"; cp src/kids_menu.c "$W/NextUI/workspace/all/nextui/"
 
 # 2. official release: supplies the device libraries, tools and emulators
 Z="$W/$NEXTUI_ZIP"
@@ -47,10 +48,13 @@ $PY branding/make_splash.py "$W/splash"; cp "$W/splash/logo.png" "$S/.tmp_update
 $PY branding/make_welcome.py "$S/.system/res/kidsui"
 $PY -m ziglang cc -target aarch64-linux-musl -static -Os -s src/splash.c -o "$W/out/splash"
 $PY branding/make_start_file.py "$W/base/h700/dmenu.bin" "$U/workspace/h700/boot/boot.sh" "$W/out/splash" "$W/splash" "$H/dat/dmenu.bin"
+# file transfer: its own small program, with the page inside
+$PY tools/embed_page.py "$W/files"
+$PY -m ziglang cc -target aarch64-linux-musl -static -Os -s -pthread -I"$W/files" src/files.c -o "$H/bin/kidsui-files.elf"
 mkdir -p "$S/.system/rg35xxplus/bin" "$S/.system/rg35xxplus/paks/MinUI.pak"
 cp bridge/install.sh "$S/.system/rg35xxplus/bin/"; cp bridge/launch.sh "$S/.system/rg35xxplus/paks/MinUI.pak/"
 mkdir -p "$S/.system/licences"; cp "$U/LICENSE" "$S/.system/licences/NextUI LICENSE.txt"; cp "$U/NOTICE" "$S/.system/licences/NextUI NOTICE.txt"
-cp "$W/monocypher/LICENCE.md" "$S/.system/licences/Monocypher LICENCE.txt"; cp package/LICENCES.txt "$S/.system/licences/KidsUI and emulators.txt"
+cp "$W/monocypher/LICENCE.md" "$S/.system/licences/Monocypher LICENCE.txt"; sed '/\*\//q' "$W/qrcodegen/c/qrcodegen.c" > "$S/.system/licences/QR Code generator LICENCE.txt"; cp package/LICENCES.txt "$S/.system/licences/KidsUI and emulators.txt"
 find "$S" -name "*.sh" -exec chmod +x {} +; chmod +x "$H"/bin/* "$H/dat/dmenu.bin" "$H/paks/MinUI.pak/launch.sh" "$S/.tmp_update/h700.sh" "$S"/.system/rg35xxplus/bin/* "$S/.system/rg35xxplus/paks/MinUI.pak/launch.sh"
 
 N="KidsUI-$KIDSUI_VERSION-RG40XX"; K="$W/pkg/$N"; mkdir -p "$K/TF1 card" "$K/TF2 card"

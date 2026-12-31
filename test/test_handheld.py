@@ -1,6 +1,6 @@
 """Whole-handheld tests: install, kids mode, adult mode, updates. Run as root after build.sh and setup.sh.
 usage: test_handheld.py [part ...]    Screenshots land in work/shots/."""
-import sys,json,re,threading,http.server,functools
+import sys,json,re,threading,http.server,functools,socket,http.client
 from harness import *
 sys.path.insert(0,T+'/../tools'); import release
 from PIL import Image
@@ -9,7 +9,7 @@ def check(n,good): print('PASS' if good else 'FAIL',n,flush=True); good or fails
 def px(n): return Image.open(f'{SHOTS}/{n}.png').tobytes()
 S='.userdata/shared/'; COMBO=('L1','R2','SELECT','X')
 # the adult menu (settings.elf) from the top, as an RG40XX V shows it, and its submenus. A tool gets its own name in TOOLS
-MAIN=['lock','mode','update','network','bluetooth','display','system','appearance','controls','code','ingame','tools','anbernic','about']
+MAIN=['lock','mode','update','files','network','bluetooth','display','system','appearance','controls','code','ingame','tools','anbernic','about']
 SUB=dict(appearance=['colours'],controls=['test','stick'],code=['change','welcome'])
 def top(n): return Image.open(f'{SHOTS}/{n}.png').convert('RGB').crop((0,0,640,400)) # without the button hints
 def same_top(a,b): return max(m for _,m in ImageChops.difference(top(a),top(b)).getextrema())<80
@@ -155,7 +155,7 @@ def layouts():
         d.combo(*COMBO); code(d,'2468'); check('the parent\'s own code still works',d.tmp('kidsui-adult')); d.close(); d=boot(a,b); check('and it starts again',True); d.close()
     new=zipfile.ZipFile(io.BytesIO(pkg('TF2 card/MinUI.zip'))); version=new.read('.system/kidsui-version')
     check('NextUI\'s button test is not in the package',not any(n.startswith('Tools/h700/Input.pak') for n in new.namelist()))
-    for v in ('0.3.1','0.3.2','0.3.3'):
+    for v in ('0.3.1','0.3.2','0.3.3','0.3.4'):
         older=T+f'/../release/KidsUI-{v}-RG40XX.zip'
         if not os.path.exists(older) or os.path.realpath(older)==os.path.realpath(PKG): continue
         a,b=cards(); a.put(pkg('TF1 card/dmenu.bin',older),'dmenu.bin'); zipfile.ZipFile(io.BytesIO(pkg('TF2 card/MinUI.zip',older))).extractall(b.p); sh(f'chmod -R a+x {b.p}/.system {b.p}/Tools')
@@ -193,8 +193,49 @@ def lights():
     d=boot(a,b,battery=5); time.sleep(8); check('dark with a low battery',dark() and not d.lit); d.close()
     f=S+'ledsettings_h700.txt'; own=b.get(f).replace(b'color1=0x000000',b'color1=0x0000FF').replace(b'\nbrightness=0',b'\nbrightness=100'); b.put(own,f)
     d=boot(a,b); check('a choice made in LedControl survives a restart',becomes(lambda: d.light() is not None and d.light()[2]==(0,0,255)) and b.get(f)==own); d.close()
+def files():
+    "File transfer: the screen and its server. The handheld shares the network, Wi-Fi is this computer's own address"
+    a,b=cards(); d=boot(a,b); online=R+'/run/wifi-online'; NAME='Upload Test.gbc'; GBC='Roms/Game Boy Color (GBC)/'
+    server=lambda: d.procs().get('kidsui-files.elf')
+    def reachable():
+        try: socket.create_connection(('127.0.0.1',80),timeout=2).close(); return True
+        except OSError: return False
+    gone=lambda: not server() and not reachable()
+    def pin(): return [v for v in open(f'/proc/{server()}/environ','rb').read().split(b'\0') if v.startswith(b'KIDSUI_PIN=')][0][11:].decode()
+    def req(method,path,body=None,cookie=None):
+        c=http.client.HTTPConnection('127.0.0.1',80,timeout=20); h={'X-KidsUI':'1'}
+        if cookie: h['Cookie']=cookie
+        c.request(method,path,body,h); r=c.getresponse(); out=(r.status,r.getheader('Set-Cookie'),r.read()); c.close(); return out
+    def shown(n): time.sleep(2); d.settle(); d.shot(n)
+    def opened(): d.until(lambda: server() and reachable(),40,'file transfer'); shown('f_open'); p=pin(); return p,req('POST','/api/login',p)[1].split(';')[0]
+    def slow(cookie,name,size=3000000):
+        c=socket.create_connection(('127.0.0.1',80),timeout=30)
+        c.sendall(f'PUT /api/file?path={quote(GBC+name)}&parents=1 HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: {cookie}\r\nX-KidsUI: 1\r\nContent-Length: {size}\r\n\r\n'.encode()+bytes(size//3))
+        return c,size-size//3
+    unlock(d); d.tap('B',t=2); in_list(d); d.shot('f_list0'); check('not reachable before File transfer is opened',gone())
+    d.tap('MENU',t=1.5); in_menu(d); row(d,'files'); time.sleep(2); d.shot('f_connecting'); d.tap('B',t=2); d.shot('f_menu'); check('waits for Wi-Fi, B cancels',not d.same('f_connecting','f_menu') and gone() and d.running('settings.elf'))
+    d.tap('A',t=1); time.sleep(33); d.shot('f_nowifi'); check('says so when there is no Wi-Fi',not d.same('f_nowifi','f_connecting') and gone()); d.tap('A',t=1.5)
+    open(online,'w').close(); d.tap('A',t=1); first,cookie=opened()
+    check('the screen opens and the page is reachable',req('GET','/')[0]==200 and len(first)==4 and first!='1337' and len(set(first))>1)
+    check('the PIN signs in',req('GET','/api/list?path=',cookie=cookie)[0]==200)
+    rom=open(TMP+'/rom','rb').read()
+    st=req('PUT',f'/api/file?path={quote(GBC+NAME)}&parents=1',rom,cookie)[0]; check('a game is uploaded into a new console folder',st==200 and b.get(GBC+NAME)==rom); shown('f_done')
+    c,left=slow(cookie,'Slow Game.gbc'); time.sleep(3); d.shot('f_copy'); check('the screen shows the copying',not d.same('f_copy','f_done'))
+    d.tap('B',t=2); d.shot('f_ask'); check('B while copying asks first',server() and not d.same('f_ask','f_copy')); d.tap('B',t=2); check('and goes on when not stopped',server())
+    c.sendall(bytes(left)); answer=c.recv(4096); c.close(); check('the copy finishes',b'200 OK' in answer and len(b.get(GBC+'Slow Game.gbc') or b'')==3000000); shown('f_done2')
+    c,left=slow(cookie,'Stopped Game.gbc'); time.sleep(3); d.tap('B',t=2); d.tap('A',t=2.5); c.close()
+    check('Stop closes: server gone, port closed',gone() and d.running('settings.elf'))
+    check('nothing is left of the stopped file',not b.has(GBC+'Stopped Game.gbc') and not b.has('.kidsui-upload'))
+    d.tap('B',t=2); in_list(d); d.shot('f_list1'); check('the new game is in the list after leaving the menu',not d.same('f_list0','f_list1'))
+    d.tap('MENU',t=1.5); in_menu(d); row(d,'files'); second,cookie2=opened()
+    check('opened again: a new PIN, and the old sign-in is refused',second!=first and req('GET','/api/list?path=',cookie=cookie)[0]==401)
+    d.tap('B',t=2.5); check('B closes it when nothing is copying',gone() and d.running('settings.elf'))
+    d.tap('A',t=1); opened(); seen=[]; d.nap(lambda: seen.append(gone())); in_list(d); check('POWER: the server is gone before sleep, and it is locked',seen==[True] and gone() and not d.tmp('kidsui-adult'))
+    unlock(d); row(d,'files'); opened(); os.kill(d.procs()['settings.elf'],9); time.sleep(3); check('killing the menu ends the server too',gone())
+    d.close()
 import io
-parts=dict(install=install,welcome=welcome,colours=colours,adult=adult,controls=controls,anbernic=anbernic,updates=updates,layouts=layouts,wifi=wifi,lights=lights)
+from urllib.parse import quote
+parts=dict(install=install,welcome=welcome,colours=colours,adult=adult,controls=controls,anbernic=anbernic,updates=updates,layouts=layouts,wifi=wifi,lights=lights,files=files)
 for n in sys.argv[1:] or parts:
     print('--',n,flush=True)
     try: parts[n]()

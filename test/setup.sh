@@ -29,6 +29,16 @@ for c in systemctl loginctl amixer alsactl; do printf '#!/bin/sh\nexit 1\n' > "$
 # records what Wi-Fi is told: unblock is on, block is off. Bluetooth uses the same program and is left out
 rm -f "$R/usr/sbin/rfkill"; printf '#!/bin/sh\n[ "$2" = wifi ] && echo $1 >> /run/wifi\n' > "$R/usr/bin/rfkill"; chmod +x "$R/usr/bin/rfkill"
 mkdir -p "$R/sys/class/net/wlan0" # or wifi_init.sh waits for the radio
+# Wi-Fi counts as connected only while /run/wifi-online is there, with this computer's own address. Otherwise the
+# commands fail, as they did when they were missing
+cat > "$R/usr/bin/wpa_cli" <<'X'
+#!/bin/sh
+[ -f /run/wifi-online ] || exit 127
+case "$*" in *status*) printf 'wpa_state=COMPLETED\nssid=Home\nfreq=2437\n' ;; esac
+X
+printf '#!/bin/sh\n[ -f /run/wifi-online ] || exit 127\ncase "$*" in *"addr show"*) echo "    inet 127.0.0.1/8 scope host wlan0" ;; esac\n' > "$R/usr/bin/ip"
+printf '#!/bin/sh\n[ -f /run/wifi-online ] || exit 127\necho "signal: -50 dBm"\n' > "$R/usr/bin/iw"
+chmod +x "$R/usr/bin/wpa_cli" "$R/usr/bin/ip" "$R/usr/bin/iw"
 # cards are folders here, see harness.py
 [ -e "$R/usr/bin/mount.real" ] || mv "$R/usr/bin/mount" "$R/usr/bin/mount.real"
 cat > "$R/usr/bin/mount" <<'X'

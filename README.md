@@ -15,6 +15,7 @@ A simple and safe game menu for handing a retro handheld to a kid. Built on [Nex
 - Volume, brightness, sleep and resume after power-off still work.
 - Wi-Fi is off for kids and comes on by itself in adult mode.
 - The stick lights stay dark. They pulse green while charging and are steady green when full.
+- Adults can add games from a phone or computer on the same Wi-Fi, in the browser. It only runs while its screen is open. The connection isn't encrypted, so use it at home.
 
 Adults get in with a hidden button combination and a code, see the guide. That opens one menu with everything: all settings, Wi-Fi, updates, tools, a button test and stick calibration. MENU on the game list opens it again.
 

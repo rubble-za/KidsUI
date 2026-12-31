@@ -71,6 +71,19 @@ The stick lights are dark. They pulse green while charging and are steady green
 when the battery is full. LedControl under Tools can change the dark.
 
 
+FILE TRANSFER
+Add games, BIOS files and saves from a phone or computer, without taking the
+card out. Both have to be on the same Wi-Fi.
+1. Open adult mode (see below) and choose "File transfer".
+2. Scan the code with the phone, or type the address into a browser.
+3. Enter the PIN from the screen. The code signs in by itself.
+4. In Games, press Upload: every game goes to the folder of its console.
+It only runs while that screen is open: B, sleep and switching off stop it, and
+it has a new PIN every time. It reaches the Roms, Bios and Saves folders and
+nothing else. The connection isn't encrypted, so use it at home only, not on a
+public or shared Wi-Fi.
+
+
 COLOURS
 MENU on the game list opens the colour picker. Kids can use it too.
 
@@ -83,6 +96,7 @@ A opens or changes, B goes back.
 - Lock now: back to kids mode. Sleep and switching off lock it too.
 - Kids mode: off keeps the handheld unlocked until you turn it on again.
 - Updates: looks for a newer KidsUI over Wi-Fi, and installs it if you agree.
+- File transfer: add games from a phone or computer, see above.
 - Network and Bluetooth: Wi-Fi setup is under Network.
 - Display, System, Appearance: brightness, volume, sleep, time, colours, font.
 - Controls: the button test (press everything once, hold any button for 3

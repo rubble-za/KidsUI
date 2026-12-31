@@ -29,9 +29,9 @@ INC="-I../common -I../../h700/platform -I$I -I$W/libretro-common/include"
 LIBS="-L$LINK -ldl -lmsettings -lSDL2 -lSDL2_image -lSDL2_ttf -lGLESv2 -lpthread -lm -lz -Wl,--allow-shlib-undefined -Wl,--gc-sections"
 C="../common/scaler.c ../common/utils.c ../common/config.c ../common/api.c ../../h700/platform/platform.c"
 [ -f "$SRC/all/common/kids.c" ] && C="$C ../common/kids.c"
-# the screens shared by the game list and the adult menu, with the signature check for updates
-MC="$W/monocypher/src"; KIDS=""; KINC=""
-[ -f "$SRC/all/common/kids_screens.c" ] && { KIDS="../common/kids_screens.c $MC/monocypher.c $MC/optional/monocypher-ed25519.c"; KINC="-I$MC -I$MC/optional"; }
+# the screens shared by the game list and the adult menu, with the signature check for updates and the QR code
+MC="$W/monocypher/src"; QR="$W/qrcodegen/c"; KIDS=""; KINC=""
+[ -f "$SRC/all/common/kids_screens.c" ] && { KIDS="../common/kids_screens.c $MC/monocypher.c $MC/optional/monocypher-ed25519.c $QR/qrcodegen.c"; KINC="-I$MC -I$MC/optional -I$QR"; }
 cd "$SRC/all/nextui"
 $CC nextui.c $C $KIDS $KINC -o "$OUT/nextui.elf" -I. $INC $FLAGS -s -no-pie $LIBS -lsamplerate -lcrypto
 cd "$SRC/all/minarch"

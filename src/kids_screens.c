@@ -1,5 +1,6 @@
 // KidsUI: the screens shared by the game list and the adult menu (settings.elf): messages, the code screen,
-// the button test, stick calibration, colours, the welcome pages and updates.
+// the button test, stick calibration, colours, the welcome pages, updates and file transfer.
+#define _GNU_SOURCE // pipe2
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -372,3 +373,4 @@ void Kids_openAnbernic(SDL_Surface* screen) {
 #include "kids_colours.c"
 #include "kids_welcome.c"
 #include "kids_update.c"
+#include "kids_files.c"

@@ -832,7 +832,7 @@ index b17a0ca..27f6a16 100644
              // this sadly doesnt work with std::any
              // auto it = std::find(values.cbegin(), values.cend(), on_get());
 diff --git a/workspace/all/settings/settings.cpp b/workspace/all/settings/settings.cpp
-index f9f7404..07ae4e9 100644
+index f9f7404..3d25a2d 100644
 --- a/workspace/all/settings/settings.cpp
 +++ b/workspace/all/settings/settings.cpp
 @@ -8,11 +8,14 @@ extern "C"
@@ -1027,7 +1027,7 @@ index f9f7404..07ae4e9 100644
              []() -> std::any {
                  return std::string(PLAT_getModel()); }
              },
-@@ -1130,37 +1187,99 @@ int main(int argc, char *argv[])
+@@ -1130,37 +1187,100 @@ int main(int argc, char *argv[])
                  PLAT_getOsVersionInfo(osver, 128);
                  return std::string(osver); }
              },
@@ -1088,6 +1088,7 @@ index f9f7404..07ae4e9 100644
 +                return NoOp;
 +            }},
 +            new MenuItem{ListItemType::Button, "Updates", "Look for a newer KidsUI over Wi-Fi", makeScreenOpener(Kids_update)},
++            new MenuItem{ListItemType::Button, "File transfer", "Add games from a phone or computer on the same Wi-Fi", makeScreenOpener(Kids_files)},
          };
  
 -        if(deviceInfo.hasMuteToggle())
@@ -1145,7 +1146,7 @@ index f9f7404..07ae4e9 100644
  
          SDL_Surface* bgbmp = IMG_Load(SDCARD_PATH "/bg.png");
          SDL_Surface* convertedbg = SDL_ConvertSurfaceFormat(bgbmp, SDL_PIXELFORMAT_RGB565, 0);
-@@ -1191,6 +1310,8 @@ int main(int argc, char *argv[])
+@@ -1191,6 +1311,8 @@ int main(int argc, char *argv[])
              ctx.menu->handleInput(ctx.dirty, appQuit);
  
              PWR_update(&ctx.dirty, &ctx.show_setting, nullptr, nullptr);
