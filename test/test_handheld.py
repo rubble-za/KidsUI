@@ -36,15 +36,17 @@ def pick(d,i):
     d.tap('A',t=1.5)
 def row(d,name): # from the top of the menu, also to an item in a submenu
     for menu,items in SUB.items():
-        if name in items: pick(d,MAIN.index(menu)); pick(d,items.index(name)); return
-    pick(d,MAIN.index(name))
+        if name in items: pick(d,MAIN.index(menu)); d.shot('m_'+menu); pick(d,items.index(name)); return
+    for _ in range(MAIN.index(name)): d.tap('DOWN',t=.3)
+    d.shot('m_at_'+name); d.tap('A',t=1.5)
+    if name=='tools': d.shot('m_tools')
 def play(d):
     d.tap('A',t=1); d.settle(); d.tap('A'); d.until(lambda: d.running('minarch.elf'),30,'game'); time.sleep(6)
 
 def install():
     a,b=cards(); d=Device(a,b); time.sleep(2.4); d.shot('install'); d.until(lambda: d.running('nextui.elf'),90,'boot'); d.settle(); check('the welcome pages come first',d.tmp('kidsui-welcome')); through(d); d.shot('home')
     check('installs by itself and starts in kids mode',not b.has('MinUI.zip') and b.has(S+'enable-kids-mode'))
-    check('the power-on picture is replaced and the old one kept',open(a.p+'-boot/bootlogo.bmp','rb').read()==open(W+'/splash/bootlogo.bmp','rb').read() and a.get('bootlogo-before-kidsui.bmp')==OLD_LOGO)
+    check('the power-on picture is replaced and the old one kept',open(a.p+'-boot/bootlogo.bmp','rb').read()==open(W+'/n/splash/bootlogo.bmp','rb').read() and a.get('bootlogo-before-kidsui.bmp')==OLD_LOGO)
     d.tap('SELECT',t=1.5); d.shot('k2'); check('SELECT does nothing in the list',d.same('home','k2'))
     play(d); d.shot('game'); d.combo('MENU','SELECT',t=.3); time.sleep(2); d.shot('gmenu'); check('MENU+SELECT cannot quit a game',d.running('minarch.elf'))
     d.tap('DOWN',t=1.5); d.tap('A',t=1.5); d.shot('remind'); d.tap('B',t=1.5); check('the reminder comes before quitting',not d.same('remind','gmenu') and d.running('minarch.elf'))
@@ -59,7 +61,7 @@ def colours():
     a,b=cards(); d=boot(a,b); d.shot('c_home'); d.tap('MENU',t=1.5); d.shot('c_pick'); d.tap('RIGHT',t=1); d.tap('DOWN',t=1); d.shot('c_blue'); check('MENU opens the colours, without a code',not d.same('c_pick','c_home') and not d.same('c_blue','c_pick') and not d.tmp('kidsui-adult'))
     d.tap('B',t=1); d.settle(); d.shot('c_back'); check('B keeps the old colour',d.same('c_back','c_home'))
     # 28 degrees off straight: a diagonal, although up and down alone is less than half way
-    d.tap('MENU',t=1.5); d.axis(2,3616); time.sleep(.1); d.axis(3,1923); time.sleep(.1); d.axis(2,0); d.axis(3,0); time.sleep(1); d.shot('c_stick'); check('the stick reaches diagonals as easily as straight directions',d.same('c_stick','c_blue') and not d.same('c_stick','c_pick')); d.tap('B',t=1); d.settle()
+    d.tap('MENU',t=1.5); d.axis(2,3616); d.axis(3,1923); time.sleep(.2); d.axis(2,0); d.axis(3,0); time.sleep(1); d.shot('c_stick'); check('the stick reaches diagonals as easily as straight directions',d.same('c_stick','c_blue') and not d.same('c_stick','c_pick')); d.tap('B',t=1); d.settle()
     d.tap('MENU',t=1.5); d.tap('LEFT',t=1); d.tap('DOWN',t=1); d.shot('c_pink'); d.tap('A',t=1); d.settle(); d.shot('c_new'); play(d); d.tap('MENU',t=2.5); d.shot('c_game'); d.close(); d=boot(a,b); d.shot('c_again')
     check('A keeps the new colour, also after a restart',not d.same('c_new','c_home') and b'color2=0xb01e68' in (b.get(S+'minuisettings.txt') or b'').lower()); unlock(d); d.shot('c_adult'); row(d,'colours'); d.shot('c_adult2'); check('the adult menu has it too',d.same('c_adult2','c_pink')); d.close()
 def adult():
@@ -143,7 +145,7 @@ def layouts():
     old=T+'/../release/KidsUI-0.2.0-RG40XX.zip'
     if os.path.exists(old):
         a,b=cards(); a.put(pkg('TF1 card/dmenu.bin',old),'dmenu.bin'); z=zipfile.ZipFile(io.BytesIO(pkg('TF2 card/MinUI.zip',old))); z.extractall(b.p); sh(f'chmod -R a+x {b.p}/.system'); b.put('2468',S+'kidsui-code.txt'); b.put('mine','Saves/GB/Puzzle Pond.sav')
-        d=boot(a,b); d.shot('o_first'); check('a 0.2 card upgrades with only the games card changed',a.get('dmenu.bin')==pkg('TF1 card/dmenu.bin') and open(a.p+'-boot/bootlogo.bmp','rb').read()==open(W+'/splash/bootlogo.bmp','rb').read() and b.has('.system/h700') and b.has(S+'enable-kids-mode')); time.sleep(3); check('old parts are removed, code and saves stay',not b.has('.system/rg35xxplus') and b.get(S+'kidsui-code.txt')==b'2468' and b.get('Saves/GB/Puzzle Pond.sav')==b'mine')
+        d=boot(a,b); d.shot('o_first'); check('a 0.2 card upgrades with only the games card changed',a.get('dmenu.bin')==pkg('TF1 card/dmenu.bin') and open(a.p+'-boot/bootlogo.bmp','rb').read()==open(W+'/n/splash/bootlogo.bmp','rb').read() and b.has('.system/h700') and b.has(S+'enable-kids-mode')); time.sleep(3); check('old parts are removed, code and saves stay',not b.has('.system/rg35xxplus') and b.get(S+'kidsui-code.txt')==b'2468' and b.get('Saves/GB/Puzzle Pond.sav')==b'mine')
         d.combo(*COMBO); code(d,'2468'); check('the parent\'s own code still works',d.tmp('kidsui-adult')); d.close(); d=boot(a,b); check('and it starts again',True); d.close()
     older=T+'/../release/KidsUI-0.3.1-RG40XX.zip'
     new=zipfile.ZipFile(io.BytesIO(pkg('TF2 card/MinUI.zip'))); version=new.read('.system/kidsui-version')

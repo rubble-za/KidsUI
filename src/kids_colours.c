@@ -29,9 +29,9 @@ void Kids_pickColour(SDL_Surface* screen) {
 		int was = at;
 		if (PAD_justRepeated(BTN_LEFT)) at = at%5 ? at-1 : at+4;
 		else if (PAD_justRepeated(BTN_RIGHT)) at = at%5<4 ? at+1 : at-4;
-		else if (PAD_justRepeated(BTN_UP) || PAD_justRepeated(BTN_DOWN)) at = (at+5)%KIDS_COLOURS;
-		else if (PAD_justPressed(BTN_B)) break;
-		else if (PAD_justPressed(BTN_A)) { saved = 1; break; }
+		if (PAD_justRepeated(BTN_UP) || PAD_justRepeated(BTN_DOWN)) at = (at+5)%KIDS_COLOURS; // also together with left or right: a diagonal
+		if (PAD_justPressed(BTN_B)) break;
+		if (PAD_justPressed(BTN_A)) { saved = 1; break; }
 		if (at!=was) dirty = 1;
 		PWR_update(&dirty, &show_setting, NULL, Kids_afterSleep);
 		if (kids_slept) break;
