@@ -30,7 +30,10 @@ def code(d,c='1337',send=True):
     if send: d.tap('A',t=1.5)
 def in_menu(d): d.until(lambda: d.running('settings.elf'),30,'menu'); d.settle()
 def in_list(d): d.until(lambda: not d.running('settings.elf') and d.running('nextui.elf'),30,'list'); d.settle()
-def unlock(d): d.combo(*COMBO); code(d); d.until(lambda: d.tmp('kidsui-adult'),5,'unlock'); in_menu(d)
+def unlock(d):
+    d.combo(*COMBO); code(d); time.sleep(1)
+    if not d.tmp('kidsui-adult'): print('a press got lost in the slow emulation, typing the code again',flush=True); code(d)
+    d.until(lambda: d.tmp('kidsui-adult'),5,'unlock'); in_menu(d)
 def pick(d,i):
     for _ in range(i): d.tap('DOWN',t=.3)
     d.tap('A',t=1.5)

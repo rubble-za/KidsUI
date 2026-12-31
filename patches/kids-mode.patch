@@ -1071,6 +1071,32 @@ index f9f7404..07ae4e9 100644
  
              int is_online = PWR_isOnline();
              if (was_online!=is_online)
+diff --git a/workspace/all/settings/wifimenu.cpp b/workspace/all/settings/wifimenu.cpp
+index 46f476c..75c9210 100644
+--- a/workspace/all/settings/wifimenu.cpp
++++ b/workspace/all/settings/wifimenu.cpp
+@@ -103,15 +103,19 @@ void Menu::updater()
+         {
+             // scan for available networks and add a menu item for each
+             WIFI_connection connection;
+-            if(WIFI_connectionInfo(&connection) < 0)
++            if(WIFI_connectionInfo(&connection) < 0) {
++                std::this_thread::sleep_for(std::chrono::seconds(2)); // KidsUI: without this it spins while Wi-Fi is starting
+                 continue; // try again in a bit
++            }
+ 
+             // grab list and compare it to previous result
+             // only relayout the menu if changes happended
+             std::vector<WIFI_network> scanResults(SCAN_MAX_RESULTS);
+             int cnt = WIFI_scan(scanResults.data(), SCAN_MAX_RESULTS);
+-            if(cnt < 0)
++            if(cnt < 0) {
++                std::this_thread::sleep_for(std::chrono::seconds(2)); // KidsUI: without this it spins while Wi-Fi is starting
+                 continue; // try again in a bit
++            }
+ 
+             std::map<std::string, WIFI_network> scanSsids;
+             for (int i = 0; i < cnt; i++)
 diff --git a/workspace/h700/boot/boot.sh b/workspace/h700/boot/boot.sh
 index 287d957..c27f508 100755
 --- a/workspace/h700/boot/boot.sh

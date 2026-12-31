@@ -4,8 +4,8 @@
 set -e
 T="$(cd "$(dirname "$0")" && pwd)"; W="$T/../work"; R="$W/root64"; mkdir -p "$W"
 # let the kernel start ARM programs through qemu. Literal backslashes: the kernel reads them itself.
+mountpoint -q /proc/sys/fs/binfmt_misc || mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc # a new container does not see what an earlier one registered until this is mounted
 if [ ! -e /proc/sys/fs/binfmt_misc/qemu-aarch64 ]; then
-  mountpoint -q /proc/sys/fs/binfmt_misc || mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc
   printf '%s' ':qemu-aarch64:M::\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\xb7\x00:\xff\xff\xff\xff\xff\xff\xff\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff:/usr/bin/qemu-aarch64-static:F' > /proc/sys/fs/binfmt_misc/register
 fi
 if [ ! -e /proc/sys/fs/binfmt_misc/qemu-arm ]; then # 0.2 cards have some 32-bit programs
