@@ -45,6 +45,11 @@ class Device:
         open(B+'mcu_pwr','w').write('0\n'); open(R+'/dev/ttyS5','a').close()
         s.tty,s.port=os.openpty(); tty.setraw(s.port); port=os.ttyname(s.port); s.frame=None; s.lit=False; s.stop=threading.Event()
         s.reader=threading.Thread(target=s._lights,daemon=True); s.reader.start()
+        # deep sleep: writing to power/state blocks until wake_deep() reads it, as a real suspend blocks
+        os.makedirs(R+'/sys/power',exist_ok=True); os.makedirs(R+'/sys/class/disp/disp/attr',exist_ok=True)
+        for f in ('power/state','class/graphics/fb0/blank','class/disp/disp/attr/color_temperature'):
+            if os.path.lexists(R+'/sys/'+f): os.unlink(R+'/sys/'+f)
+        os.mkfifo(R+'/sys/power/state'); open(B+'os_sleep','w').close()
         for e in ('event0','event1','keymon'): os.mkfifo(f'{R}/dev/input/{e}')
         s.fd={e:os.open(f'{R}/dev/input/{e}',os.O_RDWR|os.O_NONBLOCK) for e in ('event0','event1','keymon')}
         os.makedirs(tf1.p+'-boot',exist_ok=True); boot=tf1.p+'-boot/bootlogo.bmp'
@@ -54,17 +59,35 @@ class Device:
 mount --bind {port} dev/ttyS5; mkdir -p cards/2; mount --bind '{tf1.p}' mnt/mmc; mount --bind '{tf1.p}-boot' cards/boot; {second} exec setpriv --bounding-set -sys_boot,-sys_rawio,-sys_module,-sys_time chroot {R} /bin/sh -c 'export PATH=/usr/bin:/bin:/usr/sbin:/sbin; /bin/sh /mnt/mmc/dmenu.bin; echo $? > /run/ended; kill -9 -1' '''
         s.log=open(W+'/device.log','w'); s.p=subprocess.Popen(['unshare','--mount','--pid','--fork','--uts','--ipc','sh','-c',inner],stdout=s.log,stderr=s.log,env={'PATH':os.environ['PATH']})
     def _lights(s):
-        "keeps the whole frames: mode, brightness, payload, checksum"
+        "keeps the whole frames: mode, brightness, payload, checksum. Without power the controller hears and keeps nothing"
         b=b''
         while not s.stop.is_set():
-            if not select.select([s.tty],[],[],.2)[0]: continue
-            b+=os.read(s.tty,4096)
+            got=os.read(s.tty,4096) if select.select([s.tty],[],[],.2)[0] else b''
+            if s._read('class/power_supply/axp2202-battery/mcu_pwr')=='0': b=b''; s.frame=None; continue
+            b+=got
             while b:
                 n=6 if b[0] in (5,6) else 51 if b[0] in (1,2,3,4) else 0
                 if len(b)<n: break
                 if not n or sum(b[:n-1])&255!=b[n-1]: b=b[1:]; continue
                 f,b=b[:n],b[n:]; s.frame=(f[0],f[1],tuple(f[2:5]))
                 if f[1] and (f[0]>4 or any(f[2:-1])): s.lit=True # set s.lit=False to watch from now on
+    def _read(s,f):
+        try: return open(f'{R}/sys/{f}').read().strip()
+        except OSError: return ''
+    def deep(s): return s._read('class/power_supply/axp2202-battery/os_sleep')=='16' # the script writes this right before it suspends
+    def wake_deep(s,cause=None):
+        "end deep sleep, after cause(). The kernel turns the screen on again"
+        if cause: cause()
+        open(R+'/sys/class/power_supply/axp2202-battery/os_sleep','w').close(); open(R+'/sys/class/graphics/fb0/blank','w').write('0\n')
+        f=os.open(R+'/sys/power/state',os.O_RDONLY|os.O_NONBLOCK); e=time.time()+20
+        try:
+            while True:
+                try:
+                    if os.read(f,16): return
+                except BlockingIOError: pass
+                assert time.time()<e,'nothing is suspending'; time.sleep(.1)
+        finally: os.close(f)
+    def screen_off(s): return s._read('class/graphics/fb0/blank')=='1'
     def light(s): return s.frame # mode, brightness, colour of the first pixel. None before the first frame
     def speed_ok(s): return termios.tcgetattr(s.port)[4:6]==[termios.B115200]*2 # the light understands nothing else
     def charge(s,on,left=3600,capacity=None):

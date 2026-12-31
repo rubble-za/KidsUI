@@ -7,6 +7,7 @@ A simple and safe game menu for handing a retro handheld to a kid. Built on [Nex
 ![Welcome, game list, colours, game menu, adult menu and updates](docs/screens.png)
 
 - The home screen shows systems and games. No Tools, no settings, no info screen.
+- A disc game shows once, as its .cue or .m3u file. Its other files stay on the card.
 - MENU in a game offers Continue and Quit.
 - Quit asks "Did you save your game?" with "Keep playing" selected first.
 - There are no save states, and reset and shortcut buttons are off for kids, so an old state can't undo a newer in-game save.

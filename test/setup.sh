@@ -25,7 +25,9 @@ ${PYTHON:-python3} -m ziglang cc -target aarch64-linux-gnu.2.27 -shared -fPIC "$
 printf "/usr/lib/kidsui-shim.so\n/usr/lib/aarch64-linux-gnu/libSDL2-2.0.so.0\n" > "$R/etc/ld.so.preload"
 # never the real thing
 for c in poweroff reboot; do rm -f "$R/sbin/$c" "$R/usr/sbin/$c"; printf '#!/bin/sh\necho %s >> /run/power\nkill -9 -1\n' $c > "$R/usr/bin/$c"; chmod +x "$R/usr/bin/$c"; done
-for c in systemctl loginctl amixer alsactl; do printf '#!/bin/sh\nexit 1\n' > "$R/usr/bin/$c"; chmod +x "$R/usr/bin/$c"; done
+for c in systemctl loginctl amixer; do printf '#!/bin/sh\nexit 1\n' > "$R/usr/bin/$c"; chmod +x "$R/usr/bin/$c"; done
+# the same, but slow while /run/slow-suspend is there, to plug a charger in while the handheld prepares to suspend
+printf '#!/bin/sh\n[ -f /run/slow-suspend ] && sleep 4\nexit 1\n' > "$R/usr/bin/alsactl"; chmod +x "$R/usr/bin/alsactl"
 # records what Wi-Fi is told: unblock is on, block is off. Bluetooth uses the same program and is left out
 rm -f "$R/usr/sbin/rfkill"; printf '#!/bin/sh\n[ "$2" = wifi ] && echo $1 >> /run/wifi\n' > "$R/usr/bin/rfkill"; chmod +x "$R/usr/bin/rfkill"
 mkdir -p "$R/sys/class/net/wlan0" # or wifi_init.sh waits for the radio

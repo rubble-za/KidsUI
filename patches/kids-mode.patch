@@ -1,8 +1,31 @@
 diff --git a/skeleton/SYSTEM/h700/bin/suspend b/skeleton/SYSTEM/h700/bin/suspend
-index 4832a26..dfa2eca 100755
+index 4832a26..e02bc8e 100755
 --- a/skeleton/SYSTEM/h700/bin/suspend
 +++ b/skeleton/SYSTEM/h700/bin/suspend
-@@ -67,7 +67,8 @@ after_sync() {
+@@ -16,6 +16,12 @@ sleep_retval=
+ 
+ asound_state_dir=/tmp/asound-suspend
+ 
++# KidsUI: with KIDSUI_SLEEP set the caller looks after the charger and the display settings. NextUI's ready-built tools
++# do not set it, and get the same as before
++charger_here() {
++	[ -n "${KIDSUI_SLEEP:-}" ] && [ "$(cat /sys/class/power_supply/axp2202-usb/online 2>/dev/null)" = "1" ]
++}
++
+ before() {
+ 	>&2 echo "Preparing for suspend..."
+ 	echo 0 > /sys/class/power_supply/axp2202-battery/work_led 2>/dev/null || true
+@@ -58,7 +64,8 @@ after_sync() {
+ 		alsactl --file "$asound_state_dir/asound.state.pre" restore || true
+ 	fi
+ 
+-	if [ -x "$SYSTEM_PATH/bin/syncsettings.elf" ]; then
++	# KidsUI: after a charger alone the screen stays off, so the caller restores this once it knows what woke it
++	if [ -z "${KIDSUI_SLEEP:-}" ] && [ -x "$SYSTEM_PATH/bin/syncsettings.elf" ]; then
+ 		>&2 echo "Restoring display settings..."
+ 		"$SYSTEM_PATH/bin/syncsettings.elf" || true
+ 	fi
+@@ -67,7 +74,8 @@ after_sync() {
  # Slow resume work (radios take ~5s) that must NOT delay the script's
  # exit, or it freezes the caller's input handling for that long.
  after_async() {
@@ -12,6 +35,29 @@ index 4832a26..dfa2eca 100755
  		>&2 echo "Starting wpa_supplicant..."
  		"$SYSTEM_PATH/etc/wifi/wifi_init.sh" start || true
  	fi
+@@ -92,6 +100,12 @@ while :; do
+ 	for i in $(seq 1 $sleep_max_tries); do
+ 		>&2 echo "Deep sleep attempt $i of $sleep_max_tries"
+ 
++		# KidsUI: the charger came while preparing. Deep sleep would cut the stick light, and only POWER would end it
++		if charger_here; then
++			sleep_retval=0
++			break
++		fi
++
+ 		sleep_time=$(date +%s)
+ 
+ 		# Enable Super Standby before sleeping.
+@@ -136,7 +150,8 @@ while :; do
+ 	# screen on) once the lid is actually open; otherwise re-suspend.
+ 	# Non-clamshell hallkey reads 1, and a suspend failure must still
+ 	# exit so the caller can escalate to poweroff.
+-	if [ $sleep_retval -eq 0 ] && [ -r "$hallkey" ] && [ "$(cat "$hallkey")" = "0" ]; then
++	# KidsUI: not with a charger in, the check above would end each new attempt at once
++	if [ $sleep_retval -eq 0 ] && [ -r "$hallkey" ] && [ "$(cat "$hallkey")" = "0" ] && ! charger_here; then
+ 		>&2 echo "Woke with lid closed; re-suspending"
+ 		sleep 1
+ 		continue
 diff --git a/skeleton/SYSTEM/h700/paks/MinUI.pak/launch.sh b/skeleton/SYSTEM/h700/paks/MinUI.pak/launch.sh
 index 192e686..1efe658 100755
 --- a/skeleton/SYSTEM/h700/paks/MinUI.pak/launch.sh
@@ -136,7 +182,7 @@ index 192e686..1efe658 100755
  		rm -f "$NEXT_PATH"
  		# reset to performance when exiting, UI will reset to auto if needed
 diff --git a/workspace/all/common/api.c b/workspace/all/common/api.c
-index e107225..2892167 100644
+index e107225..b168bb2 100644
 --- a/workspace/all/common/api.c
 +++ b/workspace/all/common/api.c
 @@ -18,6 +18,7 @@
@@ -211,17 +257,89 @@ index e107225..2892167 100644
  		{
  			show_setting = 3;
  		}
-@@ -4421,7 +4426,8 @@ static void PWR_waitForWake(void)
+@@ -4404,10 +4409,37 @@ static void PWR_exitSleep(void)
+ 	sync();
+ }
+ 
++// KidsUI: what ended deep sleep? POWER is looked for during a whole second and always wins, so the handheld can never seem
++// dead. Without a sign of either the answer is no as well. The second also gives the light's controller time to start
++static int PWR_chargerWoke(void)
++{
++	int plugged = 0;
++	for (int i = 0; i < 10; i++)
++	{
++		if (pwr.requested_wake || PAD_wake())
++		{
++			pwr.requested_wake = 0;
++			return 0;
++		}
++		if (!plugged && PLAT_isPluggedIn())
++		{
++			plugged = 1;
++			PLAT_enableBacklight(0); // the kernel may have turned the screen on
++		}
++		SDL_Delay(100);
++	}
++	if (!plugged)
++		return 0;
++	PWR_updateBatteryStatus(); // what the light shows comes from here, and it is from before deep sleep
++	PLAT_repaintLeds();
++	return 1;
++}
++
+ static void PWR_waitForWake(void)
+ {
+ 	uint32_t sleep_ticks = SDL_GetTicks();
+ 	int deep_sleep_attempts = 0;
++	int restore_display = 0; // KidsUI: a charger ended deep sleep, so the display settings are still to be put back
+ 	const int sleepDelay = CFG_getSuspendTimeoutSecs() * 1000;
+ 	while (!PAD_wake())
+ 	{
+@@ -4419,19 +4451,30 @@ static void PWR_waitForWake(void)
+ 		if (sleepDelay > 0)
+ 		{
  			SDL_Delay(200);
++			// KidsUI: no deep sleep while plugged in, also when full: it cuts the power of the stick light. The delay
++			// counts from unplugging, so a loose cable does not suspend and wake it over and over
++			if (SDL_AtomicGet(&pwr.is_charging) || SDL_AtomicGet(&pwr.is_plugged_in) ||
++				(CFG_getKeepAwakeWhenUSB() && SDL_AtomicGet(&pwr.is_usb_connected)))
++			{
++				sleep_ticks = SDL_GetTicks();
++				continue;
++			}
  			if (SDL_GetTicks() - sleep_ticks >= sleepDelay)
  			{ // increased to two minutes
 -				if (SDL_AtomicGet(&pwr.is_charging) ||
-+				// KidsUI: also when full, deep sleep cuts the power of the stick light
-+				if (SDL_AtomicGet(&pwr.is_charging) || SDL_AtomicGet(&pwr.is_plugged_in) ||
- 					(CFG_getKeepAwakeWhenUSB() && SDL_AtomicGet(&pwr.is_usb_connected)))
+-					(CFG_getKeepAwakeWhenUSB() && SDL_AtomicGet(&pwr.is_usb_connected)))
+-				{
+-					sleep_ticks += 60000; // check again in a minute
+-					continue;
+-				}
+ 				if (PLAT_supportsDeepSleep())
  				{
- 					sleep_ticks += 60000; // check again in a minute
-@@ -4452,6 +4458,7 @@ static void PWR_waitForWake(void)
+ 					int ret = PWR_deepSleep();
+ 					if (ret == 0)
+ 					{
++						// KidsUI: a charger alone only brings up the stick light, in light sleep with the screen off
++						if (PWR_chargerWoke())
++						{
++							sleep_ticks = SDL_GetTicks();
++							restore_display = 1;
++							continue;
++						}
++						if (exists(BIN_PATH "/syncsettings.elf"))
++							system(BIN_PATH "/syncsettings.elf");
+ 						return;
+ 					}
+ 					else
+@@ -4447,11 +4490,14 @@ static void PWR_waitForWake(void)
+ 		}
+ 	}
+ 
++	if (restore_display)
++		PLAT_restoreDisplay();
+ 	return;
+ }
  void PWR_sleep(void)
  {
  	LOG_info("Entering hybrid sleep\n");
@@ -229,7 +347,16 @@ index e107225..2892167 100644
  
  	system("gametimectl.elf stop_all");
  
-@@ -4595,6 +4602,9 @@ void LEDS_setProfile(int profile)
+@@ -4479,7 +4525,7 @@ int PWR_deepSleep(void)
+ 	{
+ 		LOG_info("suspending using platform suspend executable\n");
+ 
+-		int ret = system(suspend_path);
++		int ret = system("KIDSUI_SLEEP=1 " BIN_PATH "/suspend"); // KidsUI: see the script
+ 		if (ret < 0)
+ 		{
+ 			LOG_error("failed to launch suspend executable: %d\n", errno);
+@@ -4595,6 +4641,9 @@ void LEDS_setProfile(int profile)
  		case LIGHT_PROFILE_CHARGING:
  			new_lights = lightsCharging;
  			break;
@@ -239,7 +366,7 @@ index e107225..2892167 100644
  		case LIGHT_PROFILE_SLEEP:
  			new_lights = lightsSleep;
  			break;
-@@ -4630,9 +4640,11 @@ void LEDS_applyRules()
+@@ -4630,9 +4679,11 @@ void LEDS_applyRules()
  	// of LightProfile enum.
  	// e.g.
  	// - if charging and low battery, charging takes priority
@@ -254,7 +381,7 @@ index e107225..2892167 100644
  	}
  	// - if critical battery, critical battery takes priority over everything
  	else if (pwr.initialized && SDL_AtomicGet(&pwr.charge) < PWR_LOW_CHARGE) {
-@@ -4705,27 +4717,25 @@ void LEDS_initLeds()
+@@ -4705,27 +4756,25 @@ void LEDS_initLeds()
  		lightsOff[i].inbrightness = 0;
  
  		// LIGHT_PROFILE_LOW_BATTERY
@@ -292,7 +419,7 @@ index e107225..2892167 100644
  		// LIGHT_PROFILE_AMBIENT
  		// just to have sensible defaults, will be updated by GFX_setAmbientColor
 diff --git a/workspace/all/common/api.h b/workspace/all/common/api.h
-index e7b5d68..358d4e9 100644
+index e7b5d68..84744da 100644
 --- a/workspace/all/common/api.h
 +++ b/workspace/all/common/api.h
 @@ -598,6 +598,7 @@ enum LightProfile {
@@ -303,11 +430,13 @@ index e7b5d68..358d4e9 100644
  	LIGHT_PROFILE_COUNT
  };
  
-@@ -740,6 +741,7 @@ int PLAT_supportsOverscan(void);
+@@ -740,6 +741,9 @@ int PLAT_supportsOverscan(void);
  #define PWR_LOW_CHARGE 10
  void PLAT_getBatteryStatus(int* is_charging, int* charge); // 0,1 and 0,10,20,40,60,80,100
  void PLAT_getBatteryStatusFine(int* is_charging, int* charge); // 0,1 and 0-100
 +int PLAT_isPluggedIn(void); // KidsUI: 1 while a charger is plugged in
++void PLAT_repaintLeds(void); // KidsUI: send the stick light its state again, after it lost power
++void PLAT_restoreDisplay(void); // KidsUI: colour temperature and the like again, after deep sleep
  int PLAT_isUSBConnected(void); // 1 if the device is configured as a USB gadget on a host, else 0
  void PLAT_enableBacklight(int enable);
  int PLAT_supportsDeepSleep(void);
@@ -374,6 +503,28 @@ index 3c786b9..61b22ad 100644
  			item->value = button->local + 1;
  			if (button->mod) item->value += LOCAL_BUTTON_COUNT;
  		}
+diff --git a/workspace/all/minarch/ma_game.c b/workspace/all/minarch/ma_game.c
+index d971c38..5a4e7e4 100644
+--- a/workspace/all/minarch/ma_game.c
++++ b/workspace/all/minarch/ma_game.c
+@@ -8,6 +8,7 @@
+ 
+ #include "ma_internal.h"
+ #include "ma_game.h"
++#include "kids_discs.h"
+ 
+ struct Game game;
+ struct retro_disk_control_ext_callback disk_control_ext;
+@@ -127,7 +128,8 @@ void Game_open(char* path) {
+ 	tmp = m3u_path + strlen(m3u_path);
+ 	strcpy(tmp, ".m3u");
+ 
+-	if (exists(m3u_path)) {
++	// KidsUI: also a loose .m3u next to its discs
++	if (exists(m3u_path) || Discs_findM3u(game.path, m3u_path)) {
+ 		strcpy(game.m3u_path, m3u_path);
+ 		strcpy((char*)game.name, strrchr(m3u_path, '/')+1);
+ 		strcpy((char*)game.alt_name, game.name); // default it
 diff --git a/workspace/all/minarch/ma_input.c b/workspace/all/minarch/ma_input.c
 index 3233b21..d67c676 100644
 --- a/workspace/all/minarch/ma_input.c
@@ -429,18 +580,51 @@ index b296776..8a066ee 100644
  extern int screen_sharpness;
  extern int cfg_screenx;
 diff --git a/workspace/all/minarch/ma_menu.c b/workspace/all/minarch/ma_menu.c
-index 85ca434..4e8eaab 100644
+index 85ca434..cd23fa8 100644
 --- a/workspace/all/minarch/ma_menu.c
 +++ b/workspace/all/minarch/ma_menu.c
-@@ -22,6 +22,7 @@
+@@ -22,6 +22,8 @@
  #include "ma_video.h"
  #include "ma_frontend_opts.h"
  #include "ma_menu.h"
 +#include "kids.h"
++#include "kids_discs.h"
  
  ///////////////////////////////
  
-@@ -230,6 +231,7 @@ void Menu_beforeSleep() {
+@@ -197,18 +199,17 @@ void Menu_init(void) {
+ 			while (fgets(line,256,file)!=NULL) {
+ 				normalizeNewline(line);
+ 				trimTrailingNewlines(line);
++				Discs_clean(line); // KidsUI: byte order mark, # lines
+ 				if (strlen(line)==0) continue; // skip empty lines
+ 		
+ 				char disc_path[256];
+-				strcpy(disc_path, menu.base_path);
+-				tmp = disc_path + strlen(disc_path);
+-				strcpy(tmp, line);
++				snprintf(disc_path, sizeof(disc_path), "%s%s", menu.base_path, line);
+ 				
+ 				// found a valid disc path
+-				if (exists(disc_path)) {
++				if (exists(disc_path) && menu.total_discs<9) { // KidsUI: disc_paths has room for 9
+ 					menu.disc_paths[menu.total_discs] = strdup(disc_path);
+ 					// matched our current disc
+-					if (exactMatch(disc_path, game.path)) {
++					if (!strcasecmp(disc_path, game.path)) { // KidsUI: as FAT32 matches names
+ 						menu.disc = menu.total_discs;
+ 					}
+ 					menu.total_discs += 1;
+@@ -216,6 +217,8 @@ void Menu_init(void) {
+ 			}
+ 			fclose(file);
+ 		}
++		// KidsUI: the core got the .m3u itself, or a disc that is not among the 9: it counts as the first one
++		if (menu.total_discs && menu.disc<0) menu.disc = 0;
+ 	}
+ }
+ void Menu_quit(void) {
+@@ -230,6 +233,7 @@ void Menu_beforeSleep() {
  void Menu_afterSleep() {
  	unlink(AUTO_RESUME_PATH);
  	setOverclock(overclock);
@@ -448,7 +632,7 @@ index 85ca434..4e8eaab 100644
  }
  
  
-@@ -947,7 +949,7 @@ static int OptionAchievements_openMenu(MenuList* list, int i) {
+@@ -947,7 +951,7 @@ static int OptionAchievements_openMenu(MenuList* list, int i) {
  static MenuList options_menu = {
  	.type = MENU_LIST,
  	.items = (MenuItem[]) {
@@ -457,7 +641,7 @@ index 85ca434..4e8eaab 100644
  		{"Emulator",.on_confirm=OptionEmulator_openMenu},
  		{"Shaders",.on_confirm=OptionShaders_openMenu},
  		{"Cheats",.on_confirm=OptionCheats_openMenu},
-@@ -1208,6 +1210,7 @@ int Menu_options(MenuList* list) {
+@@ -1208,6 +1212,7 @@ int Menu_options(MenuList* list) {
  		}
  		
  		if (!defer_menu) PWR_update(&dirty, &show_settings, Menu_beforeSleep, Menu_afterSleep);
@@ -465,7 +649,7 @@ index 85ca434..4e8eaab 100644
  		
  		if (defer_menu && PAD_justReleased(BTN_MENU)) defer_menu = false;
  		
-@@ -1760,6 +1763,74 @@ void Menu_loadState(void) {
+@@ -1760,6 +1765,74 @@ void Menu_loadState(void) {
  	}
  }
  
@@ -540,7 +724,7 @@ index 85ca434..4e8eaab 100644
  void Menu_loop(void) {
  
  	int cw, ch;
-@@ -1817,6 +1888,9 @@ void Menu_loop(void) {
+@@ -1817,6 +1890,9 @@ void Menu_loop(void) {
  		sprintf(disc_name, "Disc %i", menu.disc+1);
  	}
  		
@@ -550,7 +734,7 @@ index 85ca434..4e8eaab 100644
  	int selected = 0; // resets every launch
  	Menu_initState();
  	
-@@ -1829,6 +1903,7 @@ void Menu_loop(void) {
+@@ -1829,6 +1905,7 @@ void Menu_loop(void) {
  
  	//set vid.blit to null for menu drawing no need for blitrender drawing
  	GFX_clearShaders();
@@ -558,7 +742,7 @@ index 85ca434..4e8eaab 100644
  	while (show_menu) {
  
  		GFX_startFrame();
-@@ -1837,13 +1912,17 @@ void Menu_loop(void) {
+@@ -1837,13 +1914,17 @@ void Menu_loop(void) {
  		PAD_poll();
  		
  		if (PAD_justPressed(BTN_UP)) {
@@ -580,7 +764,7 @@ index 85ca434..4e8eaab 100644
  			dirty = 1;
  		}
  		else if (PAD_justPressed(BTN_LEFT)) {
-@@ -1932,6 +2011,11 @@ void Menu_loop(void) {
+@@ -1932,6 +2013,11 @@ void Menu_loop(void) {
  				}
  				break;
  				case ITEM_QUIT:
@@ -592,7 +776,7 @@ index 85ca434..4e8eaab 100644
  					status = STATUS_QUIT;
  					show_menu = 0;
  					quit = 1; // TODO: tmp?
-@@ -1941,6 +2025,7 @@ void Menu_loop(void) {
+@@ -1941,6 +2027,7 @@ void Menu_loop(void) {
  		}
  
  		PWR_update(&dirty, &show_setting, Menu_beforeSleep, Menu_afterSleep);
@@ -600,7 +784,7 @@ index 85ca434..4e8eaab 100644
  		if(dirty) {
  			GFX_clear(screen);
  
-@@ -1975,12 +2060,14 @@ void Menu_loop(void) {
+@@ -1975,12 +2062,14 @@ void Menu_loop(void) {
  			SDL_FreeSurface(text);
  			
  			if (show_setting && !GetHDMI()) GFX_blitHardwareHints(screen, show_setting);
@@ -617,7 +801,7 @@ index 85ca434..4e8eaab 100644
  				char* item = menu.items[i];
  				SDL_Color text_color = COLOR_WHITE;
  				
-@@ -2009,7 +2096,7 @@ void Menu_loop(void) {
+@@ -2009,7 +2098,7 @@ void Menu_loop(void) {
  					// pill
  					GFX_blitPillDark(ASSET_WHITE_PILL, screen, &(SDL_Rect){
  						SCALE1(PADDING),
@@ -626,7 +810,7 @@ index 85ca434..4e8eaab 100644
  						ow,
  						SCALE1(PILL_SIZE)
  					});
-@@ -2020,9 +2107,10 @@ void Menu_loop(void) {
+@@ -2020,9 +2109,10 @@ void Menu_loop(void) {
  				text = TTF_RenderUTF8_Blended(font.large, item, text_color);
  				SDL_BlitSurface(text, NULL, screen, &(SDL_Rect){
  					SCALE1(PADDING + BUTTON_PADDING),
@@ -638,6 +822,32 @@ index 85ca434..4e8eaab 100644
  			}
  			
  			// slot preview
+diff --git a/workspace/all/minarch/ma_saves.c b/workspace/all/minarch/ma_saves.c
+index 8fe053e..c914865 100644
+--- a/workspace/all/minarch/ma_saves.c
++++ b/workspace/all/minarch/ma_saves.c
+@@ -14,6 +14,7 @@
+ #endif
+ 
+ #include "ma_saves.h"
++#include "kids_discs.h"
+ 
+ ///////////////////////////////////////
+ 
+@@ -50,6 +51,13 @@ void SRAM_read(void) {
+ 
+ 	char filename[MAX_PATH];
+ 	SRAM_getPath(filename);
++
++	// KidsUI: before a disc game showed once, its save could be named after a track or a disc. It is read until the
++	// next save writes the new name, and the old file stays
++	if (CFG_getSaveFormat() == SAVE_FORMAT_SAV && !exists(filename)) {
++		char older[MAX_PATH];
++		if (Discs_olderSave(game.path, game.m3u_path, core.saves_dir, older, sizeof(older))) strcpy(filename, older);
++	}
+ 	printf("sav path (read): %s\n", filename);
+ 
+ 	void* sram = core.get_memory_data(RETRO_MEMORY_SAVE_RAM);
 diff --git a/workspace/all/minarch/minarch.c b/workspace/all/minarch/minarch.c
 index 82b5d4c..c4b6287 100644
 --- a/workspace/all/minarch/minarch.c
@@ -670,18 +880,19 @@ index 82b5d4c..c4b6287 100644
  	// restore options
  	Config_load(); // before init?
 diff --git a/workspace/all/nextui/nextui.c b/workspace/all/nextui/nextui.c
-index 90c5673..ab20be6 100644
+index 90c5673..4e436ab 100644
 --- a/workspace/all/nextui/nextui.c
 +++ b/workspace/all/nextui/nextui.c
-@@ -10,6 +10,7 @@
+@@ -10,6 +10,8 @@
  #include "defines.h"
  #include "api.h"
  #include "utils.h"
 +#include "kids.h"
++#include "kids_discs.h"
  #include "config.h"
  #include <sys/resource.h>
  #include <pthread.h>
-@@ -463,6 +464,7 @@ static int can_resume = 0;
+@@ -463,6 +465,7 @@ static int can_resume = 0;
  static int should_resume = 0; // set to 1 on BTN_RESUME but only if can_resume==1
  static int has_preview = 0;
  static int simple_mode = 0;
@@ -689,7 +900,96 @@ index 90c5673..ab20be6 100644
  static int switcher_selected = 0;
  static char slot_path[256];
  static char preview_path[256];
-@@ -872,12 +874,7 @@ static Array* getRoot(void) {
+@@ -545,7 +548,7 @@ static int hasCue(char* dir_path, char* cue_path) { // NOTE: dir_path not rom_pa
+ 	sprintf(cue_path, "%s/%s.cue", dir_path, tmp);
+ 	return exists(cue_path);
+ }
+-static int hasM3u(char* rom_path, char* m3u_path) { // NOTE: rom_path not dir_path
++static int folderM3u(char* rom_path, char* m3u_path) { // NOTE: rom_path not dir_path
+ 	char* tmp;
+ 
+ 	strcpy(m3u_path, rom_path);
+@@ -574,6 +577,10 @@ static int hasM3u(char* rom_path, char* m3u_path) { // NOTE: rom_path not dir_pa
+ 
+ 	return exists(m3u_path);
+ }
++// KidsUI: also a loose .m3u next to its discs counts
++static int hasM3u(char* rom_path, char* m3u_path) {
++	return folderM3u(rom_path, m3u_path) || Discs_findM3u(rom_path, m3u_path);
++}
+ 
+ static int hasRecents(void) {
+ 	LOG_info("hasRecents %s\n", RECENT_PATH);
+@@ -581,7 +588,7 @@ static int hasRecents(void) {
+ 	RecentArray_free(recents);
+ 	recents = Array_new();
+ 
+-	Array* parent_paths = Array_new();
++	Array* m3u_paths = Array_new(); // KidsUI: one recent per .m3u, several games can share a folder
+ 	if (exists(CHANGE_DISC_PATH)) {
+ 		char sd_path[256];
+ 		getFile(CHANGE_DISC_PATH, sd_path, 256);
+@@ -591,11 +598,8 @@ static int hasRecents(void) {
+ 			if (recent->available) has += 1;
+ 			Array_push(recents, recent);
+ 
+-			char parent_path[256];
+-			strcpy(parent_path, disc_path);
+-			char* tmp = strrchr(parent_path, '/') + 1;
+-			tmp[0] = '\0';
+-			Array_push(parent_paths, strdup(parent_path));
++			char m3u_path[256];
++			if (hasM3u(sd_path, m3u_path)) Array_push(m3u_paths, strdup(m3u_path));
+ 		}
+ 		unlink(CHANGE_DISC_PATH);
+ 	}
+@@ -621,26 +625,20 @@ static int hasRecents(void) {
+ 			char sd_path[256];
+ 			sprintf(sd_path, "%s%s", SDCARD_PATH, path);
+ 			if (exists(sd_path)) {
++				// KidsUI: a track the list no longer shows stands for its .cue
++				char cue_path[256];
++				if (Discs_main(sd_path, cue_path)) {
++					strcpy(sd_path, cue_path);
++					path = sd_path + strlen(SDCARD_PATH);
++				}
++				if (RecentArray_indexOf(recents, path)!=-1) continue;
++
+ 				if (recents->count<MAX_RECENTS) {
+ 					// this logic replaces an existing disc from a multi-disc game with the last used
+ 					char m3u_path[256];
+ 					if (hasM3u(sd_path, m3u_path)) { // TODO: this might tank launch speed
+-						char parent_path[256];
+-						strcpy(parent_path, path);
+-						char* tmp = strrchr(parent_path, '/') + 1;
+-						tmp[0] = '\0';
+-
+-						int found = 0;
+-						for (int i=0; i<parent_paths->count; i++) {
+-							char* path = parent_paths->items[i];
+-							if (prefixMatch(path, parent_path)) {
+-								found = 1;
+-								break;
+-							}
+-						}
+-						if (found) continue;
+-
+-						Array_push(parent_paths, strdup(parent_path));
++						if (StringArray_indexOf(m3u_paths, m3u_path)!=-1) continue;
++						Array_push(m3u_paths, strdup(m3u_path));
+ 					}
+ 
+ 					// LOG_info("path:%s alias:%s\n", path, alias);
+@@ -656,7 +654,7 @@ static int hasRecents(void) {
+ 
+ 	saveRecents();
+ 
+-	StringArray_free(parent_paths);
++	StringArray_free(m3u_paths);
+ 	return has>0;
+ }
+ static int hasCollections(void) {
+@@ -872,12 +870,7 @@ static Array* getRoot(void) {
      // Move entries to root
  	Array_yoink(root, entries);
  
@@ -703,7 +1003,86 @@ index 90c5673..ab20be6 100644
  
      return root;
  }
-@@ -1130,6 +1127,7 @@ static void readyResumePath(char* rom_path, int type) {
+@@ -955,10 +948,11 @@ static Array* getDiscs(char* path){
+ 		while (fgets(line,256,file)!=NULL) {
+ 			normalizeNewline(line);
+ 			trimTrailingNewlines(line);
++			Discs_clean(line); // KidsUI: byte order mark, # lines
+ 			if (strlen(line)==0) continue; // skip empty lines
+ 
+ 			char disc_path[256];
+-			sprintf(disc_path, "%s%s", base_path, line);
++			snprintf(disc_path, sizeof(disc_path), "%s%s", base_path, line);
+ 
+ 			if (exists(disc_path)) {
+ 				disc += 1;
+@@ -988,11 +982,15 @@ static int getFirstDisc(char* m3u_path, char* disc_path) { // based on getDiscs(
+ 		while (fgets(line,256,file)!=NULL) {
+ 			normalizeNewline(line);
+ 			trimTrailingNewlines(line);
++			Discs_clean(line); // KidsUI: byte order mark, # lines
+ 			if (strlen(line)==0) continue; // skip empty lines
+ 
+-			sprintf(disc_path, "%s%s", base_path, line);
+-
+-			if (exists(disc_path)) found = 1;
++			// KidsUI: the first disc that is there, disc_path stays as it was without one
++			char path[256];
++			snprintf(path, sizeof(path), "%s%s", base_path, line);
++			if (!exists(path)) continue;
++			strcpy(disc_path, path);
++			found = 1;
+ 			break;
+ 		}
+ 		fclose(file);
+@@ -1000,7 +998,38 @@ static int getFirstDisc(char* m3u_path, char* disc_path) { // based on getDiscs(
+ 	return found;
+ }
+ 
++// KidsUI: one entry per disc game, see kids_discs.h. From entry `first` on are the ones of this folder
++static void hideDiscParts(Array* entries, int first, char* path) {
++	int count = entries->count - first;
++	if (count<=0) return;
++	char** names = malloc(sizeof(char*) * count);
++	char* hidden = calloc(count, 1);
++	int* files = malloc(sizeof(int) * count); // which entry each name is, folders are never hidden
++	int found = 0;
++	for (int i=first; i<entries->count; i++) {
++		Entry* entry = entries->items[i];
++		if (entry->type!=ENTRY_ROM) continue;
++		names[found] = strrchr(entry->path, '/') + 1;
++		files[found++] = i;
++	}
++	Discs_hide(path, names, found, hidden);
++	for (int k=0; k<found; k++) {
++		if (!hidden[k]) continue;
++		Entry_free(entries->items[files[k]]);
++		entries->items[files[k]] = NULL;
++	}
++	int kept = first;
++	for (int i=first; i<entries->count; i++) {
++		if (entries->items[i]) entries->items[kept++] = entries->items[i];
++	}
++	entries->count = kept;
++	free(files);
++	free(hidden);
++	free(names);
++}
++
+ static void addEntries(Array* entries, char* path) {
++	int first = entries->count;
+ 	DIR *dh = opendir(path);
+ 	if (dh!=NULL) {
+ 		struct dirent *dp;
+@@ -1034,6 +1063,7 @@ static void addEntries(Array* entries, char* path) {
+ 		}
+ 		closedir(dh);
+ 	}
++	if (prefixMatch(ROMS_PATH, path)) hideDiscParts(entries, first, path);
+ }
+ 
+ static int isConsoleDir(char* path) {
+@@ -1130,6 +1160,7 @@ static void readyResumePath(char* rom_path, int type) {
  	char* tmp;
  	can_resume = 0;
  	has_preview = 0;
@@ -711,7 +1090,40 @@ index 90c5673..ab20be6 100644
  	char path[256];
  	strcpy(path, rom_path);
  
-@@ -2245,6 +2243,8 @@ void cleanupImageLoaderPool() {
+@@ -1276,8 +1307,22 @@ static void openRom(char* path, char* last) {
+ 	char recent_path[256];
+ 	strcpy(recent_path, has_m3u ? m3u_path : sd_path);
+ 
++	char chosen_path[256]; // KidsUI: the entry of the list, to select it again
++	strcpy(chosen_path, sd_path);
++
+ 	if (has_m3u && suffixMatch(".m3u", sd_path)) {
+-		getFirstDisc(m3u_path, sd_path);
++		char back_path[256];
++		if (folderM3u(sd_path, back_path)) {
++			getFirstDisc(m3u_path, sd_path);
++			strcpy(chosen_path, sd_path);
++		}
++		else {
++			// KidsUI: a loose .m3u becomes its first disc only if that disc leads back to it, or saves would get
++			// another name. Without that the core gets the .m3u itself
++			char disc_path[256];
++			if (getFirstDisc(m3u_path, disc_path) && hasM3u(disc_path, back_path) && exactMatch(back_path, m3u_path))
++				strcpy(sd_path, disc_path);
++		}
+ 	}
+ 
+ 	char emu_name[256];
+@@ -1318,7 +1363,7 @@ static void openRom(char* path, char* last) {
+ 	// NOTE: escapeSingleQuotes() modifies the passed string
+ 	// so we need to save the path before we call that
+ 	addRecent(recent_path, recent_alias); // yiiikes
+-	saveLast(last==NULL ? sd_path : last);
++	saveLast(last==NULL ? chosen_path : last);
+ 	char act[256];
+ 	sprintf(act, "gametimectl.elf start '%s'", escapeSingleQuotes(sd_path));
+ 	system(act);
+@@ -2245,6 +2290,8 @@ void cleanupImageLoaderPool() {
  }
  ///////////////////////////////////////
  
@@ -720,7 +1132,7 @@ index 90c5673..ab20be6 100644
  int main (int argc, char *argv[]) {
  	// LOG_info("time from launch to:\n");
  	// unsigned long main_begin = SDL_GetTicks();
-@@ -2252,7 +2252,9 @@ int main (int argc, char *argv[]) {
+@@ -2252,7 +2299,9 @@ int main (int argc, char *argv[]) {
  
  	if (autoResume()) return 0; // nothing to do
  
@@ -731,7 +1143,7 @@ index 90c5673..ab20be6 100644
  
  	LOG_info("NextUI\n");
  	InitSettings();
-@@ -2286,6 +2288,9 @@ int main (int argc, char *argv[]) {
+@@ -2286,6 +2335,9 @@ int main (int argc, char *argv[]) {
  		currentScreen = SCREEN_GAMESWITCHER;
  	}
  
@@ -741,7 +1153,7 @@ index 90c5673..ab20be6 100644
  	// add a nice fade into the game switcher
  	if(currentScreen == SCREEN_GAMESWITCHER)
  		lastScreen = SCREEN_GAME;
-@@ -2323,6 +2328,11 @@ int main (int argc, char *argv[]) {
+@@ -2323,6 +2375,11 @@ int main (int argc, char *argv[]) {
  	static int globallpillW = 0;
  	SDL_UnlockMutex(animMutex);
  
@@ -753,7 +1165,7 @@ index 90c5673..ab20be6 100644
  	//LOG_info("Start time time %ims\n",SDL_GetTicks());
  	while (!quit) {
  		GFX_startFrame();
-@@ -2335,6 +2345,21 @@ int main (int argc, char *argv[]) {
+@@ -2335,6 +2392,21 @@ int main (int argc, char *argv[]) {
  
  		PWR_update(&dirty, &show_setting, NULL, NULL);
  
@@ -775,7 +1187,7 @@ index 90c5673..ab20be6 100644
  		// user-assignable buttons, handled before the per-screen input so they work
  		// from the game list, the game switcher and the quick menu alike.
  		// skipped while the brightness/volume overlay owns input, same as L1/R1 below.
-@@ -2494,17 +2519,7 @@ int main (int argc, char *argv[]) {
+@@ -2494,17 +2566,7 @@ int main (int argc, char *argv[]) {
  			}
  		}
  		else {
@@ -794,7 +1206,7 @@ index 90c5673..ab20be6 100644
  				currentScreen = SCREEN_GAMESWITCHER;
  				switcher_selected = 0;
  				dirty = 1;
-@@ -3049,11 +3064,9 @@ int main (int argc, char *argv[]) {
+@@ -3049,11 +3111,9 @@ int main (int argc, char *argv[]) {
  
  				// buttons
  				if (show_setting && !GetHDMI()) GFX_blitHardwareHints(screen, show_setting);
@@ -1348,7 +1760,7 @@ index ff50de9..919d606 100644
  			else down_repeat_at += 100;
  		}
 diff --git a/workspace/h700/platform/led.c b/workspace/h700/platform/led.c
-index c01f1df..89e7b1e 100644
+index c01f1df..9674982 100644
 --- a/workspace/h700/platform/led.c
 +++ b/workspace/h700/platform/led.c
 @@ -30,6 +30,11 @@
@@ -1374,7 +1786,20 @@ index c01f1df..89e7b1e 100644
  	tio.c_cflag |= CLOCAL | CREAD | CS8;
  	tio.c_cflag &= ~(PARENB | CSTOPB | CRTSCTS);
  	if (tcsetattr(fd, TCSANOW, &tio) < 0) {
-@@ -323,9 +328,9 @@ const char *PLAT_getLedEffectName(int effect_id) {
+@@ -288,6 +293,12 @@ static void LED_shutdown(void) {
+ ///////////////////////////////
+ // platform hooks
+ 
++// KidsUI: after deep sleep the MCU is blank, although what it should show may be the same as before
++void PLAT_repaintLeds(void) {
++	LED_invalidateCache();
++	LED_commit();
++}
++
+ int PLAT_getNumLeds(void) {
+ 	detect_device();
+ 	return dev_num_leds;
+@@ -323,9 +334,9 @@ const char *PLAT_getLedEffectName(int effect_id) {
  void PLAT_initDefaultLeds(void) {
  	detect_device();
  	if (dev_num_leds > 0)
@@ -1387,7 +1812,7 @@ index c01f1df..89e7b1e 100644
  
  void PLAT_initLeds(LightSettings *lights) {
 diff --git a/workspace/h700/platform/platform.c b/workspace/h700/platform/platform.c
-index 8278a9a..be6074f 100644
+index 8278a9a..409bf96 100644
 --- a/workspace/h700/platform/platform.c
 +++ b/workspace/h700/platform/platform.c
 @@ -65,6 +65,8 @@ struct input_event {
@@ -1465,3 +1890,19 @@ index 8278a9a..be6074f 100644
  int PLAT_isUSBConnected(void)
  {
  	// The UDC (USB Device Controller) reports "configured" once a host has
+@@ -709,6 +717,15 @@ void PLAT_enableBacklight(int enable) {
+ 	}
+ }
+ 
++// KidsUI: what syncsettings.elf does, without its pause, volume and brightness. PWR_exitSleep does those
++void PLAT_restoreDisplay(void) {
++	SetColortemp(GetColortemp());
++	SetContrast(GetContrast());
++	SetSaturation(GetSaturation());
++	SetExposure(GetExposure());
++	SetRawDisplayCal(GetDisplayCalEnabled(), GetDisplayCalRedGain(), GetDisplayCalGreenGain(), GetDisplayCalBlueGain());
++}
++
+ void PLAT_powerOff(int reboot) {
+ 	if (CFG_getHaptics()) {
+ 		VIB_singlePulse(VIB_bootStrength, VIB_bootDuration_ms);

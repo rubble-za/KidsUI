@@ -1,7 +1,8 @@
 """Whole-handheld tests: install, kids mode, adult mode, updates. Run as root after build.sh and setup.sh.
 usage: test_handheld.py [part ...]    Screenshots land in work/shots/."""
-import sys,json,re,threading,http.server,functools,socket,http.client
+import sys,json,re,signal,threading,http.server,functools,socket,http.client
 from harness import *
+from mkpsx import disc,cue
 sys.path.insert(0,T+'/../tools'); import release
 from PIL import Image
 KEY=T+'/../private/signing-key.pem'; fails=[]
@@ -155,7 +156,7 @@ def layouts():
         d.combo(*COMBO); code(d,'2468'); check('the parent\'s own code still works',d.tmp('kidsui-adult')); d.close(); d=boot(a,b); check('and it starts again',True); d.close()
     new=zipfile.ZipFile(io.BytesIO(pkg('TF2 card/MinUI.zip'))); version=new.read('.system/kidsui-version')
     check('NextUI\'s button test is not in the package',not any(n.startswith('Tools/h700/Input.pak') for n in new.namelist()))
-    for v in ('0.3.1','0.3.2','0.3.3','0.3.4'):
+    for v in ('0.3.1','0.3.2','0.3.3','0.3.4','0.3.5'):
         older=T+f'/../release/KidsUI-{v}-RG40XX.zip'
         if not os.path.exists(older) or os.path.realpath(older)==os.path.realpath(PKG): continue
         a,b=cards(); a.put(pkg('TF1 card/dmenu.bin',older),'dmenu.bin'); zipfile.ZipFile(io.BytesIO(pkg('TF2 card/MinUI.zip',older))).extractall(b.p); sh(f'chmod -R a+x {b.p}/.system {b.p}/Tools')
@@ -233,9 +234,141 @@ def files():
     d.tap('A',t=1); opened(); seen=[]; d.nap(lambda: seen.append(gone())); in_list(d); check('POWER: the server is gone before sleep, and it is locked',seen==[True] and gone() and not d.tmp('kidsui-adult'))
     unlock(d); row(d,'files'); opened(); os.kill(d.procs()['settings.elf'],9); time.sleep(3); check('killing the menu ends the server too',gone())
     d.close()
+def sleep():
+    "a charger wakes it from deep sleep without the screen, POWER always wakes it"
+    a,b=cards(); d=boot(a,b); d.close(); f=S+'minuisettings.txt'; b.put(re.sub(rb'suspendTimeout=\d+\n',b'',b.get(f) or b'')+b'suspendTimeout=6\n',f)
+    d=boot(a,b); check('deep sleep after 6 seconds for this test',b'suspendTimeout=6' in b.get(f)); d.shot('sl_home')
+    temp=R+'/sys/class/disp/disp/attr/color_temperature' # written when the display settings are put back
+    forget=lambda: os.path.exists(temp) and os.unlink(temp)
+    off=lambda: d.asleep() and d.screen_off(); awake=lambda: not d.asleep() and not d.screen_off()
+    pulse=lambda: d.light() is not None and d.light()[0]==3 and d.light()[1]>0 and d.light()[2]==(0,255,0)
+    solid=lambda: d.light() is not None and d.light()[0]==1 and d.light()[1]>0 and d.light()[2]==(0,255,0)
+    dark=lambda: d.light() is None or not d.light()[1] or d.light()[2]==(0,0,0)
+    def becomes(f,sec=30):
+        try: d.until(f,sec); return True
+        except Exception as e: print(e,d.light(),'screen off' if d.screen_off() else 'screen on','deep' if d.deep() else '',flush=True); return False
+    def stays(f,sec):
+        e=time.time()+sec
+        while time.time()<e:
+            if not f() or d.deep(): print('asleep',d.asleep(),'screen off',d.screen_off(),'deep',d.deep(),d.light(),flush=True); return False
+            time.sleep(.2)
+        return True
+    def press(): d.tap('POWER',t=0)
+    def lie_down():
+        # in the pipe a press and its release can go to two different readers, and POWER then counts as held: switch off.
+        # Handed over while the program stands still, both reach the same one
+        for _ in range(3): # also lost when it comes while a game is still loading
+            pids=[p for n,p in d.procs().items() if n in ('nextui.elf','minarch.elf','settings.elf')]
+            for p in pids: os.kill(p,signal.SIGSTOP)
+            d.ev('POWER',1); d.ev('POWER',0)
+            for p in pids: os.kill(p,signal.SIGCONT)
+            e=time.time()+8
+            while not d.asleep() and time.time()<e: time.sleep(.2)
+            if d.asleep(): break
+        d.until(d.asleep,5,'sleep')
+    def doze(): lie_down(); d.until(d.deep,40,'deep sleep'); forget()
+    def plug(): d.charge(True)
+    def wake():
+        for _ in range(3):
+            press(); e=time.time()+8
+            while d.asleep() and time.time()<e: time.sleep(.2)
+            if not d.asleep(): break
+        ok=becomes(awake,10); time.sleep(2); return ok
+    def unplug(): d.charge(False,capacity=90); time.sleep(6)
+
+    doze(); d.wake_deep(plug)
+    check('a charger wakes it from deep sleep with the screen off',becomes(off) and stays(off,10))
+    check('and the display settings are left alone',not os.path.exists(temp))
+    check('the stick pulses green',becomes(pulse))
+    d.charge(True,0,100); check('steady green when full, screen still off',becomes(solid) and off())
+    d.charge(False,capacity=90); check('unplugged: the light is dark and the screen off',becomes(dark) and off())
+    check('and it goes to deep sleep again',becomes(d.deep) and d.screen_off()); forget(); d.wake_deep(plug)
+    check('plugged in again: pulses, screen still off',becomes(pulse) and becomes(off) and stays(off,4) and not os.path.exists(temp))
+    check('POWER then wakes it',wake()); check('with the display settings put back',os.path.exists(temp))
+    unplug(); d.settle(); d.shot('sl_back'); check('the list is as before, kids mode locked',d.same('sl_back','sl_home') and not d.tmp('kidsui-adult'))
+
+    unlock(d); doze(); d.wake_deep(press); check('POWER wakes it from deep sleep',becomes(awake) and stays(awake,3))
+    check('adult mode is locked after it',not d.tmp('kidsui-adult')); in_list(d); check('and it is back in the list',True); time.sleep(2)
+
+    unlock(d); doze(); d.wake_deep(plug); check('adult mode, charger: the screen stays off',becomes(off) and stays(off,4))
+    check('and it is locked while still dark',not d.tmp('kidsui-adult') and off())
+    check('POWER then shows the list, locked',wake() and not d.tmp('kidsui-adult')); in_list(d); unplug()
+
+    doze(); d.wake_deep(lambda: (plug(),press())); check('charger and POWER together wake it with the screen on',becomes(awake) and stays(awake,4) and os.path.exists(temp)); unplug()
+
+    doze(); d.wake_deep(); check('deep sleep ending without a known cause turns the screen on',becomes(awake) and stays(awake,3) and os.path.exists(temp)); time.sleep(2)
+
+    slow=R+'/run/slow-suspend'; open(slow,'w').close(); lie_down()
+    d.until(lambda: d._read('class/power_supply/axp2202-battery/mcu_pwr')=='0',30,'preparing'); plug()
+    check('a charger plugged in while it prepares: no deep sleep, screen off',becomes(lambda: not d.deep() and pulse()) and stays(off,20))
+    check('and the light pulses',pulse()); os.unlink(slow); check('POWER wakes it then',wake()); unplug()
+
+    # the delay counts from unplugging. The battery is looked at every 5 seconds, so each plugged stretch is longer than that
+    doze(); d.wake_deep(plug); d.until(pulse,30,'pulse'); time.sleep(8); good=True
+    for out,back in ((3.5,5.5),(1.2,6.3),(2.8,5.2)):
+        d.charge(False); good=stays(off,out) and good; plug(); good=stays(off,back) and good
+    check('a loose cable does not send it to deep sleep or light the screen',good); check('and the light pulses again',becomes(pulse))
+    check('POWER wakes it after that',wake()); unplug()
+
+    play(d); doze(); d.wake_deep(plug); check('in a game: a charger leaves the screen off',becomes(off) and stays(off,4) and d.running('minarch.elf'))
+    check('POWER: the game goes on',wake() and stays(awake,3) and d.running('minarch.elf'))
+    check('and nothing was ever switched off',d.on and not d.ran('power')); d.close()
+def discs():
+    "one entry per disc game: what the list shows, what starts, whose save it is and what resumes"
+    PS='Roms/Sony PlayStation (PS)/'; MD='Roms/Sega Genesis (MD)/'; RED,BLUE,GREEN=(255,0,0),(0,0,255),(0,255,0); silence=bytes(2352*200) # colours: what a disc fills the screen with
+    beta=[f'Beta Quest (Track {i}).bin' for i in (1,2,3)]
+    main={PS+'Alpha Racer.cue':cue('Alpha Racer.bin'),PS+'Beta Quest.cue':cue(*beta),PS+'Delta Folder/Echo.cue':cue('Echo.bin'),PS+'Gamma Saga.m3u':'#EXTM3U\r\nGamma Saga (Disc 1).cue\r\nGamma Saga (Disc 2).cue\r\n',
+        PS+'Omega.bin':silence,PS+'Theta.m3u':'Theta (Disc 1).cue\r\n',MD+'Sprint.bin':bytes(65536)}
+    parts={PS+'Alpha Racer.bin':disc(RED),PS+beta[0]:disc(BLUE),PS+beta[1]:silence,PS+beta[2]:silence,PS+'Delta Folder/Echo.bin':disc(RED),PS+'Theta (Disc 1).cue':cue('Theta (Disc 1).bin'),PS+'Theta (Disc 1).bin':disc(RED)}
+    for i,c in ((1,BLUE),(2,GREEN)): parts[PS+f'Gamma Saga (Disc {i}).cue']=cue(f'Gamma Saga (Disc {i}).bin'); parts[PS+f'Gamma Saga (Disc {i}).bin']=disc(c)
+    def card(files):
+        a,b=cards(False)
+        for f,x in files.items(): b.put(x,f)
+        return a,b
+    def go(*keys):
+        for k in keys: d.tap(k,t=1); d.settle()
+    def lists(n): # ends in the PlayStation list, on the folder
+        d.settle(); d.shot(n+'_root'); go('A'); d.shot(n+'_md'); go('B','DOWN','A'); d.shot(n+'_ps'); go('DOWN','DOWN','A'); d.shot(n+'_odd'); go('B')
+    a,b=card(main); d=boot(a,b); lists('d_ref'); d.close()
+    a,b=card({**main,**parts})
+    save=lambda n: (n.encode()*131072)[:131072]; S_PS='Saves/PS/'
+    b.put(b'MC'+save('alpha')[2:],S_PS+'Alpha Racer.bin.sav'); b.put(b'MC'+save('gamma')[2:],S_PS+'Gamma Saga (Disc 1).bin.sav'); old={n:b.get(S_PS+n) for n in ('Alpha Racer.bin.sav','Gamma Saga (Disc 1).bin.sav')}
+    d=boot(a,b); lists('d')
+    for n,what in (('root','the systems'),('md','the Mega Drive list'),('ps','the PlayStation list'),('odd','a folder with another name')): check(f'{what}: the same as with the main files only',d.same('d_'+n,'d_ref_'+n))
+    check('(and those pictures do tell lists apart)',not d.same('d_ps','d_md') and not d.same('d_odd','d_ps'))
+    def started():
+        d.until(lambda: d.running('minarch.elf'),90,'game'); return open(f"/proc/{d.procs()['minarch.elf']}/cmdline").read().split('\0')[-2]
+    def shows(colour,n):
+        def f():
+            d.shot(n); return max(abs(x-y) for x,y in zip(Image.open(f'{SHOTS}/{n}.png').convert('RGB').getpixel((320,240)),colour))<40
+        try: d.until(f,60,'colour'); return True
+        except Exception as e: print(e); return False
+    def leave():
+        d.tap('MENU',t=3); d.tap('DOWN',t=1.5); d.tap('A',t=1.5); d.tap('DOWN',t=1.5); d.tap('A',t=1); d.until(lambda: not d.running('minarch.elf') and d.running('nextui.elf'),90,'quit'); d.settle()
+    go('UP','UP'); d.shot('d_at_alpha'); d.tap('A',t=1)
+    check('Alpha Racer starts its .cue',started().endswith('/Alpha Racer.cue')); check('and the disc runs',shows(RED,'d_alpha')); leave(); d.shot('d_back_alpha')
+    check('the save made under the .bin name is read and goes on as the .cue one',b.get(S_PS+'Alpha Racer.cue.sav')==old['Alpha Racer.bin.sav']); check('and the old file stays',b.get(S_PS+'Alpha Racer.bin.sav')==old['Alpha Racer.bin.sav'])
+    check('back in the list on the same entry',d.same('d_back_alpha','d_at_alpha'))
+    go('DOWN'); d.shot('d_at_beta'); d.tap('A',t=1); check('the three track game starts its .cue',started().endswith('/Beta Quest.cue') and shows(BLUE,'d_beta')); leave(); d.shot('d_back_beta'); check('and returns to it',d.same('d_back_beta','d_at_beta'))
+    go('DOWN','DOWN'); d.shot('d_at_gamma'); d.tap('A',t=1); check('a loose .m3u starts its first disc',started().endswith('/Gamma Saga (Disc 1).cue') and shows(BLUE,'d_gamma')); leave(); d.shot('d_back_gamma')
+    check('the save is named after the .m3u, read from the track that was played',b.get(S_PS+'Gamma Saga.m3u.sav')==old['Gamma Saga (Disc 1).bin.sav']); check('and the list is back on the .m3u',d.same('d_back_gamma','d_at_gamma'))
+    d.tap('A',t=1); started(); shows(BLUE,'d_gamma'); d.tap('MENU',t=3); d.shot('d_disc1'); d.tap('RIGHT',t=1.5); d.shot('d_disc2'); check('the game menu offers the second disc',not d.same('d_disc1','d_disc2'))
+    d.tap('A',t=8); changed=open(R+'/tmp/change_disc.txt').read() if d.tmp('change_disc.txt') else ''
+    check('switching discs works and the game goes on',d.running('minarch.elf') and changed.strip().endswith('/Gamma Saga (Disc 2).cue'))
+    d.ev('POWER',1); time.sleep(3); d.ev('POWER',0); d.until(lambda: not d.on,90,'off'); d.close()
+    # resuming brings back the running program too, which came from disc 1, with disc 2 in the drive
+    d=Device(a,b); check('switching off and on resumes with disc 2',started().endswith('/Gamma Saga (Disc 2).cue') and shows(BLUE,'d_resumed'))
+    d.tap('MENU',t=3); d.shot('d_resumed_menu'); check('and the game menu says so',d.same('d_resumed_menu','d_disc2') and not d.same('d_resumed_menu','d_disc1')); d.tap('B',t=2); leave()
+    saves=sorted(os.listdir(b.p+'/'+S_PS)); check('with the save still under the .m3u name',b.get(S_PS+'Gamma Saga.m3u.sav')==old['Gamma Saga (Disc 1).bin.sav'] and not any(n.startswith('Gamma Saga (Disc 2)') for n in saves)); print(saves); d.close()
+    path=lambda n: f'/{PS}{n}'
+    b.put(''.join(path(n)+'\n' for n in (beta[1],'Gamma Saga.m3u','Theta.m3u','Beta Quest.cue')),'.userdata/shared/.minui/recent.txt')
+    d=boot(a,b); kept=b.get('.userdata/shared/.minui/recent.txt').decode().split('\n')[:-1]; print(kept)
+    check('a recent track becomes its .cue, once, and two .m3u games in a folder both stay',kept==[path(n) for n in ('Beta Quest.cue','Gamma Saga.m3u','Theta.m3u')])
+    go('A'); d.shot('d_recent'); d.tap('A',t=1); check('and it starts from Recently Played',started().endswith('/Beta Quest.cue') and shows(BLUE,'d_from_recent')); leave() # a key pressed while it loads is lost
+    go('DOWN'); d.tap('A',t=1); check('so does the .m3u game',started().endswith('/Gamma Saga (Disc 1).cue')); d.close()
 import io
 from urllib.parse import quote
-parts=dict(install=install,welcome=welcome,colours=colours,adult=adult,controls=controls,anbernic=anbernic,updates=updates,layouts=layouts,wifi=wifi,lights=lights,files=files)
+parts=dict(install=install,welcome=welcome,colours=colours,adult=adult,controls=controls,anbernic=anbernic,updates=updates,layouts=layouts,wifi=wifi,lights=lights,files=files,sleep=sleep,discs=discs)
 for n in sys.argv[1:] or parts:
     print('--',n,flush=True)
     try: parts[n]()
