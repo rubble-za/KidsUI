@@ -175,10 +175,31 @@ static void Kids_downloadFailed(SDL_Surface* screen, int code) {
 	else Kids_ask(screen, "The download failed", "Nothing was changed. Try again later.", NULL);
 }
 
+// Fetches the description. Right after unlocking Wi-Fi needs a few seconds to connect, so this tries again
+// for 20 seconds while there is no connection. Returns what Kids_download does.
+static int Kids_downloadInfo(SDL_Surface* screen) {
+	char* title = "Looking for updates";
+	uint32_t start = SDL_GetTicks();
+	while (1) {
+		int code = Kids_download(screen, title, "kidsui-update.txt", KIDS_UPDATE_INFO, 0);
+		int offline = code==5 || code==6 || code==7 || code==28;
+		if (!offline || !WIFI_enabled() || SDL_GetTicks()-start>=20000) return code;
+		title = "Connecting to Wi-Fi";
+		Kids_progress(screen, title, 0, 0);
+		uint32_t again = SDL_GetTicks()+1000;
+		while (SDL_GetTicks()<again) {
+			GFX_startFrame();
+			PAD_poll();
+			if (PAD_justPressed(BTN_B)) return -1;
+			GFX_sync();
+		}
+	}
+}
+
 static void Kids_runUpdate(SDL_Surface* screen) {
 	Kids_Update u;
 	unlink(KIDS_UPDATE_PART); // left over from an interrupted download
-	int code = Kids_download(screen, "Looking for updates", "kidsui-update.txt", KIDS_UPDATE_INFO, 0);
+	int code = Kids_downloadInfo(screen);
 	if (code) {
 		Kids_downloadFailed(screen, code);
 		return;

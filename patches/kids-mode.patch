@@ -1,8 +1,22 @@
+diff --git a/skeleton/SYSTEM/h700/bin/suspend b/skeleton/SYSTEM/h700/bin/suspend
+index 4832a26..dfa2eca 100755
+--- a/skeleton/SYSTEM/h700/bin/suspend
++++ b/skeleton/SYSTEM/h700/bin/suspend
+@@ -67,7 +67,8 @@ after_sync() {
+ # Slow resume work (radios take ~5s) that must NOT delay the script's
+ # exit, or it freezes the caller's input handling for that long.
+ after_async() {
+-	if [ -n "$wifid_running" ]; then
++	# KidsUI: sleep locks kids mode, and Wi-Fi stays off while it is locked
++	if [ -n "$wifid_running" ] && ! { [ -f "${SDCARD_PATH:-/mnt/SDCARD}/.userdata/shared/enable-kids-mode" ] && [ ! -f /tmp/kidsui-adult ]; }; then
+ 		>&2 echo "Starting wpa_supplicant..."
+ 		"$SYSTEM_PATH/etc/wifi/wifi_init.sh" start || true
+ 	fi
 diff --git a/skeleton/SYSTEM/h700/paks/MinUI.pak/launch.sh b/skeleton/SYSTEM/h700/paks/MinUI.pak/launch.sh
-index 192e686..7003596 100755
+index 192e686..1efe658 100755
 --- a/skeleton/SYSTEM/h700/paks/MinUI.pak/launch.sh
 +++ b/skeleton/SYSTEM/h700/paks/MinUI.pak/launch.sh
-@@ -8,6 +8,39 @@ export PLATFORM="h700"
+@@ -8,6 +8,47 @@ export PLATFORM="h700"
  h700_mount_sdcard
  
  export SDCARD_PATH="$COMPAT_SDCARD_PATH"
@@ -34,6 +48,14 @@ index 192e686..7003596 100755
 +rm -f /tmp/kidsui-welcome
 +[ -f "$KIDS_SHARED/kidsui-welcome" ] && echo 1 > /tmp/kidsui-welcome
 +cp "$SDCARD_PATH/.system/kidsui-version" "$KIDS_SHARED/kidsui-version" 2>/dev/null
++# KidsUI: stick lights dark, also for NextUI's ready-built tools, which are purple without this file. Once per card,
++# so an adult's later choice in LedControl stays. Before anything that drives the lights starts
++if [ ! -f "$KIDS_SHARED/kidsui-lights" ]; then
++	mkdir -p "$KIDS_SHARED"
++	for light in Left:l Right:r; do
++		printf '[%s]\neffect=4\ncolor1=0x000000\ncolor2=0x000000\nspeed=1000\nbrightness=0\ntrigger=1\nfilename=%s\ninbrightness=60\n\n' "${light%:*}" "${light#*:}"
++	done > "$KIDS_SHARED/ledsettings_h700.txt" && echo 1 > "$KIDS_SHARED/kidsui-lights"
++fi
 +# left over from KidsUI 0.2 and older
 +[ -d "$SDCARD_PATH/.system/rg35xxplus" ] && rm -rf "$SDCARD_PATH/.system/rg35xxplus" &
 +rm -f "$SDCARD_PATH/kidsui-update.part"
@@ -42,7 +64,7 @@ index 192e686..7003596 100755
  export BIOS_PATH="$SDCARD_PATH/Bios"
  export ROMS_PATH="$SDCARD_PATH/Roms"
  export SAVES_PATH="$SDCARD_PATH/Saves"
-@@ -50,6 +83,7 @@ mkdir -p "$LOGS_PATH"
+@@ -50,6 +91,7 @@ mkdir -p "$LOGS_PATH"
  mkdir -p "$HOOKS_PATH"
  mkdir -p "$SHARED_USERDATA_PATH/.minui"
  echo "launch: starting $(date)" > "$LAUNCH_LOG"
@@ -50,7 +72,23 @@ index 192e686..7003596 100755
  
  . "$SYSTEM_PATH/bin/h700-device.sh"
  h700_export_device
-@@ -130,9 +164,33 @@ parse_hook_cmd() {
+@@ -90,13 +132,8 @@ else
+ fi
+ 
+ # wifi handling
+-# on by default, disable based on systemval setting
+-wifion=$(nextval.elf wifi | sed -n 's/.*"wifi": \([0-9]*\).*/\1/p')
+-if [ "$wifion" = "0" ]; then
+-	"$SYSTEM_PATH/etc/wifi/wifi_init.sh" stop > /dev/null 2>&1 &
+-else
+-	"$SYSTEM_PATH/etc/wifi/wifi_init.sh" start > /dev/null 2>&1 &
+-fi
++# KidsUI: off in kids mode, on in adult mode, and as the setting says with kids mode off. See the script
++"$SYSTEM_PATH/bin/kidsui-wifi.sh" > /dev/null 2>&1 &
+ 
+ #######################################
+ 
+@@ -130,9 +167,33 @@ parse_hook_cmd() {
  
  #######################################
  
@@ -84,7 +122,7 @@ index 192e686..7003596 100755
  EXEC_PATH="/tmp/nextui_exec"
  NEXT_PATH="/tmp/next"
  touch "$EXEC_PATH" && sync
-@@ -148,7 +206,12 @@ while [ -f "$EXEC_PATH" ]; do
+@@ -148,7 +209,12 @@ while [ -f "$EXEC_PATH" ]; do
  		CMD="$(cat "$NEXT_PATH")"
  		parse_hook_cmd "$CMD"
  		"$SYSTEM_PATH/bin/run_hooks.sh" pre-launch.d
@@ -98,7 +136,7 @@ index 192e686..7003596 100755
  		rm -f "$NEXT_PATH"
  		# reset to performance when exiting, UI will reset to auto if needed
 diff --git a/workspace/all/common/api.c b/workspace/all/common/api.c
-index e107225..2558b4e 100644
+index e107225..8f2d020 100644
 --- a/workspace/all/common/api.c
 +++ b/workspace/all/common/api.c
 @@ -18,6 +18,7 @@
@@ -157,6 +195,39 @@ index e107225..2558b4e 100644
  
  	system("gametimectl.elf stop_all");
  
+@@ -4705,27 +4708,20 @@ void LEDS_initLeds()
+ 		lightsOff[i].inbrightness = 0;
+ 
+ 		// LIGHT_PROFILE_LOW_BATTERY
+-		lightsLowBattery[i] = lightsDefault[i];
+-		lightsLowBattery[i].effect = 3; // blink
+-		lightsLowBattery[i].color1 = 0xFF3300;
+-		lightsLowBattery[i].cycles = -1; // infinite
++		lightsLowBattery[i] = lightsOff[i]; // KidsUI: dark, no blinking at a kid
+ 
+ 		// LIGHT_PROFILE_CRITICAL_BATTERY
+-		lightsCriticalBattery[i] = lightsDefault[i];
+-		lightsCriticalBattery[i].effect = 3; // blink
+-		lightsCriticalBattery[i].color1 = 0xFF0000;
+-		lightsCriticalBattery[i].cycles = -1; // infinite
++		lightsCriticalBattery[i] = lightsOff[i]; // KidsUI: dark, the screen already warns
+ 
+ 		// LIGHT_PROFILE_CHARGING
+ 		lightsCharging[i] = lightsDefault[i];
+-		lightsCharging[i].effect = 2; // breathe
++		lightsCharging[i].effect = 4; // static
+ 		lightsCharging[i].color1 = 0x00FF00;
++		lightsCharging[i].brightness = lightsCharging[i].inbrightness = 60; // KidsUI: shows whatever LedControl was set to
+ 		lightsCharging[i].cycles = -1; // infinite	
+ 
+ 		// LIGHT_PROFILE_SLEEP
+-		lightsSleep[i] = lightsDefault[i];
+-		lightsSleep[i].effect = 2; // breathe
+-		lightsSleep[i].cycles = 5;
++		lightsSleep[i] = lightsOff[i]; // KidsUI: dark in sleep. Charging comes first in LEDS_applyRules, so it still shows
+ 
+ 		// LIGHT_PROFILE_AMBIENT
+ 		// just to have sensible defaults, will be updated by GFX_setAmbientColor
 diff --git a/workspace/all/common/defines.h b/workspace/all/common/defines.h
 index 2b71ce5..de0ae95 100644
 --- a/workspace/all/common/defines.h
@@ -169,6 +240,27 @@ index 2b71ce5..de0ae95 100644
  #define AUTO_RESUME_PATH SHARED_USERDATA_PATH "/.minui/auto_resume.txt"
  #define AUTO_RESUME_SLOT 9
  #define GAME_SWITCHER_PERSIST_PATH SHARED_USERDATA_PATH "/.minui/game_switcher.txt"
+diff --git a/workspace/all/common/generic_wifi.c b/workspace/all/common/generic_wifi.c
+index ccf6530..f99dc30 100644
+--- a/workspace/all/common/generic_wifi.c
++++ b/workspace/all/common/generic_wifi.c
+@@ -18,6 +18,7 @@
+ #include "platform.h"
+ #include "api.h"
+ #include "utils.h"
++#include "kids.h"
+ 
+ bool PLAT_hasWifi() { return true; }
+ 
+@@ -115,7 +116,7 @@ void PLAT_wifiInit() {
+ }
+ 
+ bool PLAT_wifiEnabled() {
+-	return CFG_getWifi();
++	return CFG_getWifi() && !Kids_isLocked(); // KidsUI: the radio is off while locked, whatever the setting says
+ }
+ 
+ void PLAT_wifiEnable(bool on) {
 diff --git a/workspace/all/minarch/ma_frontend_opts.c b/workspace/all/minarch/ma_frontend_opts.c
 index 3c786b9..61b22ad 100644
 --- a/workspace/all/minarch/ma_frontend_opts.c
@@ -1145,6 +1237,22 @@ index ff50de9..919d606 100644
  			if (down_just_pressed) down_just_pressed = 0;
  			else down_repeat_at += 100;
  		}
+diff --git a/workspace/h700/platform/led.c b/workspace/h700/platform/led.c
+index c01f1df..17a3c05 100644
+--- a/workspace/h700/platform/led.c
++++ b/workspace/h700/platform/led.c
+@@ -323,9 +323,9 @@ const char *PLAT_getLedEffectName(int effect_id) {
+ void PLAT_initDefaultLeds(void) {
+ 	detect_device();
+ 	if (dev_num_leds > 0)
+-		lightsDefault[0] = (LightSettings){"Left", "l", H700_EFFECT_STATIC, 1000, 100, 0x440044, 0x440044, 0, {}, 1, 100, 0};
++		lightsDefault[0] = (LightSettings){"Left", "l", H700_EFFECT_STATIC, 1000, 0, 0x000000, 0x000000, 0, {}, 1, 60, 0};
+ 	if (dev_num_leds > 1)
+-		lightsDefault[1] = (LightSettings){"Right", "r", H700_EFFECT_STATIC, 1000, 100, 0x440044, 0x440044, 0, {}, 1, 100, 0};
++		lightsDefault[1] = (LightSettings){"Right", "r", H700_EFFECT_STATIC, 1000, 0, 0x000000, 0x000000, 0, {}, 1, 60, 0};
+ }
+ 
+ void PLAT_initLeds(LightSettings *lights) {
 diff --git a/workspace/h700/platform/platform.c b/workspace/h700/platform/platform.c
 index 8278a9a..66006d0 100644
 --- a/workspace/h700/platform/platform.c

@@ -1,7 +1,7 @@
 """A pretend RG40XX V: two cards, the real start file, installer and ARM programs in emulation.
 Everything runs in its own process and mount space, so its power and kill commands cannot reach the computer."""
 from PIL import Image,ImageChops
-import os,sys,struct,subprocess,time,shutil,glob,zipfile
+import os,sys,struct,subprocess,time,shutil,glob,zipfile,threading,select,tty
 T=os.path.dirname(os.path.abspath(__file__)); W=os.path.abspath(T+'/../work'); R=W+'/root64'; SHOTS=W+'/shots'; TMP=W+'/cards'
 for d in (SHOTS,TMP): os.makedirs(d,exist_ok=True)
 sh=lambda c,**k: subprocess.run(c,shell=True,capture_output=True,text=True,**k)
@@ -39,16 +39,35 @@ class Device:
             except OSError: pass
         if not xv or xv.poll() is not None: sh('pkill -f "Xvfb :78"'); xv=subprocess.Popen(['Xvfb',':78','-screen','0','640x480x24'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True); time.sleep(1)
         for f in glob.glob(R+'/tmp/*')+glob.glob(R+'/run/*')+glob.glob(R+'/dev/shm/*')+glob.glob(R+'/dev/input/*')+glob.glob(R+'/dev/mmcblk*'): shutil.rmtree(f) if os.path.isdir(f) and not os.path.islink(f) else os.unlink(f)
-        B=R+'/sys/class/power_supply/axp2202-battery/'; open(B+'capacity','w').write(f'{battery}\n'); open(B+'status','w').write('Charging\n' if charging else 'Discharging\n')
-        for u in ('axp2202-usb',): os.makedirs(R+'/sys/class/power_supply/'+u,exist_ok=True); open(R+f'/sys/class/power_supply/{u}/online','w').write('1\n' if charging else '0\n')
+        B=R+'/sys/class/power_supply/axp2202-battery/'; open(B+'capacity','w').write(f'{battery}\n')
+        os.makedirs(R+'/sys/class/power_supply/axp2202-usb',exist_ok=True); s.charge(charging)
+        # the light controller of the stick: a serial port whose other end is read here
+        open(B+'mcu_pwr','w').write('0\n'); open(R+'/dev/ttyS5','a').close()
+        s.tty,s.port=os.openpty(); tty.setraw(s.port); port=os.ttyname(s.port); s.frame=None; s.lit=False; s.stop=threading.Event()
+        s.reader=threading.Thread(target=s._lights,daemon=True); s.reader.start()
         for e in ('event0','event1','keymon'): os.mkfifo(f'{R}/dev/input/{e}')
         s.fd={e:os.open(f'{R}/dev/input/{e}',os.O_RDWR|os.O_NONBLOCK) for e in ('event0','event1','keymon')}
         os.makedirs(tf1.p+'-boot',exist_ok=True); boot=tf1.p+'-boot/bootlogo.bmp'
         if not tf1.has('nextui-h700.log'): open(boot,'wb').write(OLD_LOGO)
         s.cards=(tf1,tf2); second=f"mount --bind '{tf2.p}' cards/2; : > dev/mmcblk1p1;" if tf2 else ''
         inner=f'''mount --make-rprivate /; mount --bind {R} {R}; cd {R}; mount -t proc proc proc; [ -e proc/sysrq-trigger ] && mount --bind /dev/null proc/sysrq-trigger
-mkdir -p cards/2; mount --bind '{tf1.p}' mnt/mmc; mount --bind '{tf1.p}-boot' cards/boot; {second} exec setpriv --bounding-set -sys_boot,-sys_rawio,-sys_module,-sys_time chroot {R} /bin/sh -c 'export PATH=/usr/bin:/bin:/usr/sbin:/sbin; /bin/sh /mnt/mmc/dmenu.bin; echo $? > /run/ended; kill -9 -1' '''
+mount --bind {port} dev/ttyS5; mkdir -p cards/2; mount --bind '{tf1.p}' mnt/mmc; mount --bind '{tf1.p}-boot' cards/boot; {second} exec setpriv --bounding-set -sys_boot,-sys_rawio,-sys_module,-sys_time chroot {R} /bin/sh -c 'export PATH=/usr/bin:/bin:/usr/sbin:/sbin; /bin/sh /mnt/mmc/dmenu.bin; echo $? > /run/ended; kill -9 -1' '''
         s.log=open(W+'/device.log','w'); s.p=subprocess.Popen(['unshare','--mount','--pid','--fork','--uts','--ipc','sh','-c',inner],stdout=s.log,stderr=s.log,env={'PATH':os.environ['PATH']})
+    def _lights(s):
+        "keeps the whole frames: mode, brightness, payload, checksum"
+        b=b''
+        while not s.stop.is_set():
+            if not select.select([s.tty],[],[],.2)[0]: continue
+            b+=os.read(s.tty,4096)
+            while b:
+                n=6 if b[0] in (5,6) else 51 if b[0] in (1,2,3,4) else 0
+                if len(b)<n: break
+                if not n or sum(b[:n-1])&255!=b[n-1]: b=b[1:]; continue
+                f,b=b[:n],b[n:]; s.frame=(f[0],f[1],tuple(f[2:5]))
+                if f[1] and (f[0]>4 or any(f[2:-1])): s.lit=True # set s.lit=False to watch from now on
+    def light(s): return s.frame # mode, brightness, colour of the first pixel. None before the first frame
+    def charge(s,on):
+        for f,v in (('axp2202-battery/status','Charging' if on else 'Discharging'),('axp2202-battery/time_to_full_now',3600 if on else 0),('axp2202-usb/online',int(on))): open(R+'/sys/class/power_supply/'+f,'w').write(f'{v}\n')
     @property
     def on(s): return s.p.poll() is None
     def procs(s):
@@ -63,6 +82,22 @@ mkdir -p cards/2; mount --bind '{tf1.p}' mnt/mmc; mount --bind '{tf1.p}-boot' ca
             except OSError: pass
         return o
     def running(s,n): return n in s.procs()
+    def asleep(s):
+        "NextUI pauses the volume key program for as long as it sleeps"
+        p=s.procs().get('keymon.elf') # gone while switching off
+        if p is None: return False
+        try: return open(f'/proc/{p}/stat').read().rsplit(')',1)[1].split()[0]=='T'
+        except OSError: return False
+    def nap(s,during=None):
+        "sleep and wake with the power button. during() runs while asleep"
+        s.tap('POWER',t=0); s.until(s.asleep,20,'the handheld never went to sleep'); time.sleep(3)
+        if during: during()
+        for _ in range(3):
+            s.tap('POWER',t=0); e=time.time()+5
+            while s.asleep() and time.time()<e: time.sleep(.2)
+            if not s.asleep(): break
+        else: raise Exception('the handheld did not wake up')
+        time.sleep(2)
     def has(s,f,n=2): return s.cards[n-1].has(f)
     def tmp(s,f): return os.path.exists(f'{R}/tmp/{f}')
     def ran(s,f): return open(f'{R}/run/{f}').read().split() if os.path.exists(f'{R}/run/{f}') else []
@@ -73,7 +108,7 @@ mkdir -p cards/2; mount --bind '{tf1.p}' mnt/mmc; mount --bind '{tf1.p}-boot' ca
                 if f(): return True
             except (AssertionError,OSError): pass
             time.sleep(.2)
-        s.shot('timeout'); raise Exception('timeout '+what+' '+str(s.on and s.procs()))
+        s.shot('timeout'); raise Exception('timeout '+what+' '+str(s.on and s.procs())+(' asleep' if s.asleep() else ' awake'))
     def ev(s,k,v,type=1):
         code=s.K[k] if type==1 else k; os.write(s.fd['event0' if k=='POWER' else 'event1'],struct.pack('<qqHHi',0,0,type,code,v))
     def volume_key(s,*ks):
@@ -105,4 +140,5 @@ mkdir -p cards/2; mount --bind '{tf1.p}' mnt/mmc; mount --bind '{tf1.p}-boot' ca
     def close(s):
         if s.on: sh(f'pkill -9 -P {s.p.pid}'); s.p.kill() 
         s.p.wait(); time.sleep(.5)
-        for f in s.fd.values(): os.close(f)
+        s.stop.set(); s.reader.join()
+        for f in [*s.fd.values(),s.tty,s.port]: os.close(f)

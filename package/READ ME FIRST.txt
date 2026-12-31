@@ -64,6 +64,13 @@ The first start shows three pages about the buttons. Adult mode can show them ag
 with "Code and welcome", "Welcome at next start".
 
 
+WI-FI AND STICK LIGHTS
+Wi-Fi is off for kids. It comes on by itself in adult mode and goes off again
+when the handheld locks. With kids mode off, it stays as set under Network.
+The stick lights are dark, and steady green while charging. LedControl under
+Tools can change them.
+
+
 COLOURS
 MENU on the game list opens the colour picker. Kids can use it too.
 

@@ -41,7 +41,8 @@ cp bridge/settings.sh "$S/Tools/h700/Settings.pak/launch.sh" # settings.elf is t
 rm -rf "$S/Tools/h700/Input.pak" # KidsUI has its own button test
 cp "$U/skeleton/SYSTEM/h700/paks/MinUI.pak/launch.sh" "$H/paks/MinUI.pak/"
 cp "$U/workspace/h700/install/boot.sh" "$S/.tmp_update/h700.sh"
-cp "$U/workspace/h700/install/update.sh" "$H/bin/install.sh"; cp bridge/bootlogo.sh "$H/bin/kidsui-bootlogo.sh"
+cp "$U/workspace/h700/install/update.sh" "$H/bin/install.sh"; cp bridge/bootlogo.sh "$H/bin/kidsui-bootlogo.sh"; cp bridge/wifi.sh "$H/bin/kidsui-wifi.sh"
+cp "$U/skeleton/SYSTEM/h700/bin/suspend" "$H/bin/suspend"; chmod 755 "$H/bin/suspend" # ours leaves Wi-Fi off while locked
 $PY branding/make_splash.py "$W/splash"; cp "$W/splash/logo.png" "$S/.tmp_update/h700/"; cp "$W/splash/bootlogo.bmp" "$H/dat/"
 $PY branding/make_welcome.py "$S/.system/res/kidsui"
 $PY -m ziglang cc -target aarch64-linux-musl -static -Os -s src/splash.c -o "$W/out/splash"

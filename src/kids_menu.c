@@ -31,6 +31,7 @@ static int Kids_open(SDL_Surface* screen) {
 	if (Kids_isLocked()) {
 		if (!Kids_enterCode(screen, "Enter code", NULL, 1)) return 0;
 		Kids_unlock();
+		CFG_setWifi(true); // settings.elf reads this when it starts, bridge/wifi.sh switches the radio on
 	}
 	return Kids_openSettings(screen);
 }

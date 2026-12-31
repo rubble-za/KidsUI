@@ -40,8 +40,11 @@ jobs:
             n=$(cmp -l real/$f.elf work/n/out/$f.elf | wc -l || true); echo "$f: $n bytes differ"; [ "$n" -le 32 ]
           done
           mkdir -p t/release t/work/n; cp release/KidsUI-*.zip t/release/; cp -r private t/; cp -r work/n/splash t/work/n/
-      - name: The version before, for the upgrade test
-        run: curl -fsSL -o t/release/KidsUI-0.3.1-RG40XX.zip https://github.com/rubble-za/KidsUI/releases/download/v0.3.1/KidsUI-0.3.1-RG40XX.zip
+      - name: The versions before, for the upgrade tests
+        run: |
+          for v in 0.3.1 0.3.2; do
+            curl -fsSL -o t/release/KidsUI-$v-RG40XX.zip https://github.com/rubble-za/KidsUI/releases/download/v$v/KidsUI-$v-RG40XX.zip
+          done
       - uses: actions/upload-artifact@v4
         with: {name: test-build-throwaway-key, path: t, retention-days: 3}
   handheld:
@@ -50,7 +53,7 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      matrix: {part: [install, welcome, colours, adult, controls, anbernic, updates, layouts]}
+      matrix: {part: [install, welcome, colours, adult, controls, anbernic, updates, layouts, wifi, lights]}
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}

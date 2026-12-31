@@ -74,14 +74,14 @@ def adult():
     d.volume_key('MINUS'); vol=moved('PLUS'); check('SELECT with volume only changes the volume for kids',len(vol)>0 and moved('SELECT','MINUS')==vol)
     unlock(d); d.shot('a_menu'); check('1337 opens the adult menu',True); temp=moved('SELECT','PLUS'); check('and the colour temperature for adults',len(temp)>0 and not temp&vol); d.tap('B',t=2); in_list(d); d.shot('a_list'); check('the list shows adult mode',not d.same('a_list','a_home') and d.tmp('kidsui-adult')); check('Tools is not in the game list',same_top('a_list','a_home'))
     d.tap('MENU',t=1.5); in_menu(d); d.shot('a_menu2'); check('MENU opens the adult menu',d.same('a_menu2','a_menu'))
-    d.tap('POWER',t=4); d.tap('POWER',t=2); in_list(d); d.shot('a_relocked'); check('sleep locks it, also inside the menu',not d.tmp('kidsui-adult') and d.same('a_relocked','a_home'))
+    d.nap(); in_list(d); d.shot('a_relocked'); check('sleep locks it, also inside the menu',not d.tmp('kidsui-adult') and d.same('a_relocked','a_home'))
     def clock():
         unlock(d); row(d,'tools'); pick(d,tools().index('Clock')); d.until(lambda: d.running('clock.elf') and not d.running('settings.elf'),30,'clock'); time.sleep(2)
     clock(); d.shot('a_clock'); check('a tool opens from Tools',True); os.kill(d.procs()['clock.elf'],9); in_menu(d); d.shot('a_menu3'); check('and the menu comes back after it',d.same('a_menu3','a_menu')); d.tap('B',t=2); in_list(d)
-    d.tap('MENU',t=1.5); in_menu(d); row(d,'tools'); pick(d,tools().index('Clock')); d.until(lambda: d.running('clock.elf'),30,'clock'); time.sleep(2); d.tap('POWER',t=4); d.tap('POWER',t=2); in_list(d); d.shot('a_relocked2'); check('sleep locks it, also inside a tool',not d.tmp('kidsui-adult') and not d.running('clock.elf') and d.same('a_relocked2','a_home'))
+    d.tap('MENU',t=1.5); in_menu(d); row(d,'tools'); pick(d,tools().index('Clock')); d.until(lambda: d.running('clock.elf'),30,'clock'); time.sleep(2); d.nap(); in_list(d); d.shot('a_relocked2'); check('sleep locks it, also inside a tool',not d.tmp('kidsui-adult') and not d.running('clock.elf') and d.same('a_relocked2','a_home'))
     unlock(d); d.tap('B',t=2); in_list(d); d.tap('A',t=1); d.settle(); d.tap('A'); d.until(lambda: d.running('minarch.elf'),30); time.sleep(6); d.tap('MENU',t=2.5); d.shot('a_gmenu')
     d.tap('B',t=1); d.combo('MENU','SELECT',t=.3); time.sleep(2); check('no save state from MENU+SELECT either',d.running('minarch.elf') and not glob.glob(b.p+'/.userdata/shared/*/*.st*')); d.tap('B',t=1)
-    d.tap('POWER',t=4); d.tap('POWER',t=4); d.tap('MENU',t=2.5); d.shot('a_gmenu2'); check('sleep in a game locks the game menu',not d.same('a_gmenu','a_gmenu2') and not d.tmp('kidsui-adult')); d.close()
+    d.nap(); d.tap('MENU',t=2.5); d.shot('a_gmenu2'); check('sleep in a game locks the game menu',not d.same('a_gmenu','a_gmenu2') and not d.tmp('kidsui-adult')); d.close()
     d=boot(a,b); unlock(d); row(d,'mode'); check('kids mode can be switched off',not b.has(S+'enable-kids-mode')); d.close()
     d=boot(a,b); d.shot('a_off'); check('and stays off after a restart',not b.has(S+'enable-kids-mode') and not d.same('a_off','a_home'))
     d.tap('MENU',t=1.5); in_menu(d); d.shot('a_menu_off'); check('MENU then opens the menu without a code',not d.tmp('kidsui-adult')); d.tap('B',t=2); in_list(d); d.close()
@@ -117,7 +117,9 @@ class Web:
                         if not x: break
                         o.write(x); time.sleep(me.slow)
                 except OSError: pass
-        s.slow=0; s.h=http.server.ThreadingHTTPServer(('127.0.0.1',8099),H); threading.Thread(target=s.h.serve_forever,daemon=True).start()
+        s.slow=0; s.H=H; s.up()
+    def up(s): s.h=http.server.ThreadingHTTPServer(('127.0.0.1',8099),s.H); threading.Thread(target=s.h.serve_forever,daemon=True).start()
+    def down(s): s.h.shutdown(); s.h.server_close()
     def offer(s,version,data,key=KEY,platform='h700',change=None,serve=None):
         import hashlib
         t=release.info(key,version,len(data),hashlib.sha256(data).hexdigest(),'Test notes',platform); t=change(t) if change else t
@@ -131,13 +133,14 @@ def updates():
     for n,k in (('someone else\'s key',dict(key=other)),('a changed description',dict(change=lambda t:t.replace(b'version=9.0.0',b'version=9.0.1'))),('another device',dict(platform='tg5040')),('a broken file',dict(change=lambda t:b'<html>'+t))):
         w.offer('9.0.0',small,**k); again('u_bad'); d.tap('A'); check('refuses '+n,'/kidsui-update.zip' not in w.asked and not part())
     w.offer('9.0.0',small,serve=small[:-1]+bytes([small[-1]^1])); again('u_offer'); d.tap('A',t=4); d.shot('u_damaged'); check('a damaged download is thrown away','/kidsui-update.zip' in w.asked and not part()); d.tap('A')
-    w.offer('9.0.0',small); w.slow=.4; again('u_offer2'); d.tap('A',t=4); d.shot('u_loading'); d.tap('B',t=2); check('a download can be cancelled',not part() and d.running('settings.elf')); w.slow=0; d.close()
+    w.offer('9.0.0',small); w.slow=.4; again('u_offer2'); d.tap('A',t=4); d.shot('u_loading'); d.tap('B',t=2); check('a download can be cancelled',not part() and d.running('settings.elf')); w.slow=0
+    w.down(); late=threading.Timer(5,w.up); late.start(); d.tap('A',t=1); time.sleep(10); d.shot('u_late'); late.join(); check('waits for a connection that is not there yet',d.same('u_late','u_offer')); d.tap('B'); d.close()
     d=boot(a,b,battery=20); unlock(d); row(d,'update'); time.sleep(4); d.tap('A',t=1.5); d.shot('u_battery'); check('a low battery stops it',not part()); d.close()
     # a real one, with kids mode switched off by the parent
     os.unlink(b.p+'/'+S+'enable-kids-mode'); p=TMP+'/next.zip'; open(p,'wb').write(pkg('TF2 card/MinUI.zip')); os.makedirs(TMP+'/n/.system',exist_ok=True); open(TMP+'/n/.system/kidsui-version','w').write('9.0.0\n'); ok(f'cd {TMP}/n && zip -q {p} .system/kidsui-version')
     w.offer('9.0.0',open(p,'rb').read()); b.put('mine','Saves/GB/Puzzle Pond.gb.sav'); d=boot(a,b); d.combo(*COMBO); in_menu(d); row(d,'update'); time.sleep(4); d.shot('u_real'); d.tap('A'); d.until(lambda: not d.on,90,'update'); check('downloads, then restarts',b.has('MinUI.zip') and d.ran('power')==['reboot']); d.close()
     d=Device(a,b); time.sleep(2.4); d.shot('u_install'); d.until(lambda: d.running('nextui.elf'),90,'boot'); d.settle(); check('an update does not show the welcome',not d.tmp('kidsui-welcome'))
-    check('the update is installed',b.get('.system/kidsui-version')==b'9.0.0\n' and not b.has('MinUI.zip')); check('saves and the kids mode choice are kept',b.get('Saves/GB/Puzzle Pond.gb.sav')==b'mine' and not b.has(S+'enable-kids-mode')); d.close(); w.h.shutdown()
+    check('the update is installed',b.get('.system/kidsui-version')==b'9.0.0\n' and not b.has('MinUI.zip')); check('saves and the kids mode choice are kept',b.get('Saves/GB/Puzzle Pond.gb.sav')==b'mine' and not b.has(S+'enable-kids-mode')); d.close(); w.down()
 def layouts():
     a,b=cards(); d=Device(a,None); d.until(lambda: d.ran('stock-menu'),40,'stock'); check('without the games card the Anbernic menu opens',True); d.close()
     a,_=cards(False); a.put(pkg('TF2 card/MinUI.zip'),'MinUI.zip'); add_games(a); a.put('x','anbernic/x')
@@ -147,16 +150,45 @@ def layouts():
         a,b=cards(); a.put(pkg('TF1 card/dmenu.bin',old),'dmenu.bin'); z=zipfile.ZipFile(io.BytesIO(pkg('TF2 card/MinUI.zip',old))); z.extractall(b.p); sh(f'chmod -R a+x {b.p}/.system'); b.put('2468',S+'kidsui-code.txt'); b.put('mine','Saves/GB/Puzzle Pond.sav')
         d=boot(a,b); d.shot('o_first'); check('a 0.2 card upgrades with only the games card changed',a.get('dmenu.bin')==pkg('TF1 card/dmenu.bin') and open(a.p+'-boot/bootlogo.bmp','rb').read()==open(W+'/n/splash/bootlogo.bmp','rb').read() and b.has('.system/h700') and b.has(S+'enable-kids-mode')); time.sleep(3); check('old parts are removed, code and saves stay',not b.has('.system/rg35xxplus') and b.get(S+'kidsui-code.txt')==b'2468' and b.get('Saves/GB/Puzzle Pond.sav')==b'mine')
         d.combo(*COMBO); code(d,'2468'); check('the parent\'s own code still works',d.tmp('kidsui-adult')); d.close(); d=boot(a,b); check('and it starts again',True); d.close()
-    older=T+'/../release/KidsUI-0.3.1-RG40XX.zip'
     new=zipfile.ZipFile(io.BytesIO(pkg('TF2 card/MinUI.zip'))); version=new.read('.system/kidsui-version')
     check('NextUI\'s button test is not in the package',not any(n.startswith('Tools/h700/Input.pak') for n in new.namelist()))
-    if os.path.exists(older) and os.path.realpath(older)!=os.path.realpath(PKG):
+    for v in ('0.3.1','0.3.2'):
+        older=T+f'/../release/KidsUI-{v}-RG40XX.zip'
+        if not os.path.exists(older) or os.path.realpath(older)==os.path.realpath(PKG): continue
         a,b=cards(); a.put(pkg('TF1 card/dmenu.bin',older),'dmenu.bin'); zipfile.ZipFile(io.BytesIO(pkg('TF2 card/MinUI.zip',older))).extractall(b.p); sh(f'chmod -R a+x {b.p}/.system {b.p}/Tools')
-        b.put('0.3.1\n',S+'kidsui-version'); b.put('1',S+'enable-kids-mode'); b.put('2468',S+'kidsui-code.txt')
-        d=boot(a,b); check('a 0.3.1 card upgrades',b.get('.system/kidsui-version')==version and b.get(S+'kidsui-version')==version and not b.has('MinUI.zip')); check('NextUI\'s button test is removed',not b.has('Tools/h700/Input.pak')); check('kids mode and the code are kept',b.has(S+'enable-kids-mode') and b.get(S+'kidsui-code.txt')==b'2468' and b'kidsui-tool' in b.get('Tools/h700/Settings.pak/launch.sh'))
+        b.put(v+'\n',S+'kidsui-version'); b.put('1',S+'enable-kids-mode'); b.put('2468',S+'kidsui-code.txt')
+        d=boot(a,b); check(f'a {v} card upgrades',b.get('.system/kidsui-version')==version and b.get(S+'kidsui-version')==version and not b.has('MinUI.zip')); check('NextUI\'s button test is removed',not b.has('Tools/h700/Input.pak')); check('kids mode and the code are kept',b.has(S+'enable-kids-mode') and b.get(S+'kidsui-code.txt')==b'2468' and b'kidsui-tool' in b.get('Tools/h700/Settings.pak/launch.sh'))
         d.combo(*COMBO); code(d,'2468'); in_menu(d); check('and the code opens the adult menu',d.tmp('kidsui-adult')); d.close()
+def wifi():
+    a,b=cards(); conf='.userdata/h700/wifi/wpa_supplicant.conf'; net=b'ctrl_interface=/tmp/wifi/sockets\nnetwork={\n\tssid="Home"\n\tpsk="not a real one"\n}\n'; b.put(net,conf)
+    def last(v): # what Wi-Fi was last told
+        try: d.until(lambda: d.ran('wifi')[-1:]==[v],20,'wifi '+v); return True
+        except Exception as e: print(e,d.ran('wifi')); return False
+    d=boot(a,b); time.sleep(3); check('off after a start in kids mode',last('block') and 'unblock' not in d.ran('wifi'))
+    unlock(d); check('on after the code',last('unblock') and b'wifi=1' in b.get(S+'minuisettings.txt'))
+    row(d,'lock'); in_list(d); check('off after Lock now',last('block'))
+    unlock(d); check('and on again',last('unblock')); d.nap(); in_list(d); check('off after sleep',last('block'))
+    unlock(d); check('on before a restart',last('unblock')); d.close(); d=boot(a,b); time.sleep(3); check('off after a restart',last('block') and 'unblock' not in d.ran('wifi'))
+    unlock(d); row(d,'mode'); check('kids mode is off',not b.has(S+'enable-kids-mode')); d.close()
+    d=boot(a,b); check('with kids mode off it follows the setting',last('unblock')); d.close()
+    check('the saved network is kept',b.get(conf)==net)
+def lights():
+    a,b=cards(); d=boot(a,b); dark=lambda: d.light() is not None and (not d.light()[1] or d.light()[2]==(0,0,0))
+    green=lambda: d.light() is not None and d.light()[0]==1 and d.light()[1]>0 and d.light()[2]==(0,255,0)
+    def becomes(f):
+        try: d.until(f,20,'light'); return True
+        except Exception as e: print(e,d.light()); return False
+    check('the stick is dark after a fresh start',becomes(dark) and not d.lit)
+    d.nap(); in_list(d); check('and in sleep',not d.lit)
+    unlock(d); row(d,'tools'); pick(d,tools().index('Clock')); d.until(lambda: d.running('clock.elf') and not d.running('settings.elf'),30,'clock'); time.sleep(3); d.nap(); in_list(d); check('and in a ready-built tool, asleep too',not d.lit); d.close()
+    d=boot(a,b,charging=True); check('steady green while charging',becomes(green))
+    seen=[]; d.nap(lambda: seen.append(green())); check('also in sleep',seen==[True])
+    d.charge(False); check('and dark again when unplugged',becomes(dark)); d.close()
+    d=boot(a,b,battery=5); time.sleep(8); check('dark with a low battery',dark() and not d.lit); d.close()
+    f=S+'ledsettings_h700.txt'; own=b.get(f).replace(b'color1=0x000000',b'color1=0x0000FF').replace(b'\nbrightness=0',b'\nbrightness=100'); b.put(own,f)
+    d=boot(a,b); check('a choice made in LedControl survives a restart',becomes(lambda: d.light() is not None and d.light()[2]==(0,0,255)) and b.get(f)==own); d.close()
 import io
-parts=dict(install=install,welcome=welcome,colours=colours,adult=adult,controls=controls,anbernic=anbernic,updates=updates,layouts=layouts)
+parts=dict(install=install,welcome=welcome,colours=colours,adult=adult,controls=controls,anbernic=anbernic,updates=updates,layouts=layouts,wifi=wifi,lights=lights)
 for n in sys.argv[1:] or parts:
     print('--',n,flush=True)
     try: parts[n]()
