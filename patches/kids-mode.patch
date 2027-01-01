@@ -59,7 +59,7 @@ index 4832a26..e02bc8e 100755
  		sleep 1
  		continue
 diff --git a/skeleton/SYSTEM/h700/paks/MinUI.pak/launch.sh b/skeleton/SYSTEM/h700/paks/MinUI.pak/launch.sh
-index 192e686..c721faf 100755
+index 192e686..6996048 100755
 --- a/skeleton/SYSTEM/h700/paks/MinUI.pak/launch.sh
 +++ b/skeleton/SYSTEM/h700/paks/MinUI.pak/launch.sh
 @@ -8,6 +8,48 @@ export PLATFORM="h700"
@@ -139,7 +139,7 @@ index 192e686..c721faf 100755
  
  #######################################
  
-@@ -110,6 +152,14 @@ fi
+@@ -110,6 +152,15 @@ fi
  
  cd "$(dirname "$0")"
  
@@ -147,14 +147,15 @@ index 192e686..c721faf 100755
 +# before anything can read a save. A failure here never stops the start
 +SAVES="$SYSTEM_PATH/bin/kidsui-saves.elf"
 +"$SAVES" finish > /dev/null 2>&1
-+nice "$SAVES" backup start > /dev/null 2>&1 &
++# 64 MB is set aside after it, so a save can be written beside the old one on a full card. Nothing waits for either
++{ nice "$SAVES" backup start; nice "$SAVES" reserve; } > /dev/null 2>&1 &
 +# before switching off it waits, but not for ever
 +saves_off() { "$SAVES" backup off 20 > /dev/null 2>&1; }
 +
  #######################################
  # Hook system
  
-@@ -130,9 +180,33 @@ parse_hook_cmd() {
+@@ -130,9 +181,33 @@ parse_hook_cmd() {
  
  #######################################
  
@@ -188,7 +189,7 @@ index 192e686..c721faf 100755
  EXEC_PATH="/tmp/nextui_exec"
  NEXT_PATH="/tmp/next"
  touch "$EXEC_PATH" && sync
-@@ -148,7 +222,15 @@ while [ -f "$EXEC_PATH" ]; do
+@@ -148,7 +223,15 @@ while [ -f "$EXEC_PATH" ]; do
  		CMD="$(cat "$NEXT_PATH")"
  		parse_hook_cmd "$CMD"
  		"$SYSTEM_PATH/bin/run_hooks.sh" pre-launch.d
@@ -199,12 +200,12 @@ index 192e686..c721faf 100755
 +		# KidsUI: no game or tool reads the saves while a restore is only half done
 +		[ -e "$SDCARD_PATH/.kidsui-restore" ] && "$SAVES" finish > /dev/null 2>&1
  		eval "$CMD"
-+		nice "$SAVES" backup game > /dev/null 2>&1 &
++		{ nice "$SAVES" backup game; nice "$SAVES" reserve; } > /dev/null 2>&1 &
 +		[ -n "$GUARD" ] && kill "$GUARD" 2>/dev/null
  		"$SYSTEM_PATH/bin/run_hooks.sh" post-launch.d
  		rm -f "$NEXT_PATH"
  		# reset to performance when exiting, UI will reset to auto if needed
-@@ -156,13 +238,16 @@ while [ -f "$EXEC_PATH" ]; do
+@@ -156,13 +239,16 @@ while [ -f "$EXEC_PATH" ]; do
  	fi
  
  	if [ -f "/tmp/poweroff" ]; then
@@ -222,7 +223,7 @@ index 192e686..c721faf 100755
 +saves_off
  poweroff_next || poweroff
 diff --git a/workspace/all/common/api.c b/workspace/all/common/api.c
-index e107225..41322ef 100644
+index e107225..110e1fc 100644
 --- a/workspace/all/common/api.c
 +++ b/workspace/all/common/api.c
 @@ -18,6 +18,7 @@
@@ -871,31 +872,179 @@ index 85ca434..cd23fa8 100644
  			
  			// slot preview
 diff --git a/workspace/all/minarch/ma_saves.c b/workspace/all/minarch/ma_saves.c
-index 8fe053e..c914865 100644
+index 8fe053e..382e85c 100644
 --- a/workspace/all/minarch/ma_saves.c
 +++ b/workspace/all/minarch/ma_saves.c
-@@ -14,6 +14,7 @@
+@@ -3,6 +3,7 @@
+ #include <string.h>
+ #include <errno.h>
+ #include <unistd.h>
++#include <sys/stat.h>
+ 
+ #include "ma_internal.h"
+ #include "ra_integration.h"
+@@ -14,6 +15,30 @@
  #endif
  
  #include "ma_saves.h"
 +#include "kids_discs.h"
++#include "kids_safe.h"
++
++#define NOT_WRITTEN "KidsUI: save not written, the old one stays\n"
++
++#ifdef HAS_SRM
++// 1 = a compressed file that holds exactly this
++static int rzip_same(const char* path, const void* data, size_t size) {
++	rzipstream_t* file = rzipstream_open(path, RETRO_VFS_FILE_ACCESS_READ);
++	if (!file) return 0;
++	int same = 0;
++	if (rzipstream_is_compressed(file) && rzipstream_get_size(file) == (int64_t)size) {
++		void* got = malloc(size);
++		same = got && rzipstream_read(file, got, size) == (int64_t)size && !memcmp(got, data, size);
++		free(got);
++	}
++	rzipstream_close(file);
++	return same;
++}
++// read back, because a buffered write can lose a full card's error
++static int rzip_writer(const char* path, const void* data, size_t size) {
++	return rzipstream_write_file(path, data, size) && rzip_same(path, data, size);
++}
++#endif
  
  ///////////////////////////////////////
  
-@@ -50,6 +51,13 @@ void SRAM_read(void) {
+@@ -50,6 +75,14 @@ void SRAM_read(void) {
  
  	char filename[MAX_PATH];
  	SRAM_getPath(filename);
 +
 +	// KidsUI: before a disc game showed once, its save could be named after a track or a disc. It is read until the
 +	// next save writes the new name, and the old file stays
-+	if (CFG_getSaveFormat() == SAVE_FORMAT_SAV && !exists(filename)) {
++	struct stat st; // an empty file: a power cut during the first save under this name
++	if (CFG_getSaveFormat() == SAVE_FORMAT_SAV && (stat(filename, &st) || !st.st_size)) {
 +		char older[MAX_PATH];
 +		if (Discs_olderSave(game.path, game.m3u_path, core.saves_dir, older, sizeof(older))) strcpy(filename, older);
 +	}
  	printf("sav path (read): %s\n", filename);
  
  	void* sram = core.get_memory_data(RETRO_MEMORY_SAVE_RAM);
+@@ -81,28 +114,23 @@ void SRAM_write(void) {
+ 	printf("sav path (write): %s\n", filename);
+ 
+ 	void *sram = core.get_memory_data(RETRO_MEMORY_SAVE_RAM);
+-
+-#ifdef HAS_SRM
+-	if (CFG_getSaveFormat() == SAVE_FORMAT_SRM) {
+-		if(!rzipstream_write_file(filename, sram, sram_size))
+-			LOG_error("rzipstream: Error writing SRAM data to file\n");
+-	}
+-	else {
+-		if(!filestream_write_file(filename, sram, sram_size))
+-			LOG_error("filestream: Error writing SRAM data to file\n");
+-	}
+-#else
+-	FILE *sram_file = fopen(filename, "w");
+-	if (!sram_file) {
+-		LOG_error("Error opening SRAM file: %s\n", strerror(errno));
++	if (!sram) {
++		LOG_error(NOT_WRITTEN);
+ 		return;
+ 	}
+-	if (!sram || sram_size != fwrite(sram, 1, sram_size, sram_file)) {
+-		LOG_error("Error writing SRAM data to file\n");
++
++	// an unchanged save is not written again
++	Safe_writer writer = NULL;
++#ifdef HAS_SRM
++	if (CFG_getSaveFormat() == SAVE_FORMAT_SRM) { // the same name as uncompressed, so a changed setting rewrites it
++		if (rzip_same(filename, sram, sram_size)) return;
++		writer = rzip_writer;
+ 	}
+-	fclose(sram_file);
++	else
+ #endif
+-	sync();
++	if (Safe_same(filename, sram, sram_size)) return;
++
++	if (!Safe_write(filename, sram, sram_size, writer, SHARED_USERDATA_PATH)) LOG_error(NOT_WRITTEN);
+ }
+ 
+ ///////////////////////////////////////
+@@ -137,21 +165,14 @@ void RTC_write(void) {
+ 	RTC_getPath(filename);
+ 	printf("rtc path (write) size(%u): %s\n", rtc_size, filename);
+ 
+-	FILE *rtc_file = fopen(filename, "w");
+-	if (!rtc_file) {
+-		LOG_error("Error opening RTC file: %s\n", strerror(errno));
+-		return;
+-	}
+-
+ 	void *rtc = core.get_memory_data(RETRO_MEMORY_RTC);
+-
+-	if (!rtc || rtc_size != fwrite(rtc, 1, rtc_size, rtc_file)) {
+-		LOG_error("Error writing RTC data to file\n");
++	if (!rtc) {
++		LOG_error(NOT_WRITTEN);
++		return;
+ 	}
++	if (Safe_same(filename, rtc, rtc_size)) return;
+ 
+-	fclose(rtc_file);
+-
+-	sync();
++	if (!Safe_write(filename, rtc, rtc_size, NULL, SHARED_USERDATA_PATH)) LOG_error(NOT_WRITTEN);
+ }
+ 
+ ///////////////////////////////////////
+@@ -329,39 +350,18 @@ int State_write(void) { // from picoarch
+ 
+ 	char filename[MAX_PATH];
+ 	State_getPath(filename);
++	Safe_writer writer = NULL;
+ #ifdef HAS_SRM
+-	if (CFG_getStateFormat() == STATE_FORMAT_SRM || CFG_getStateFormat() == STATE_FORMAT_SRM_EXTRADOT) {
+-		if(!rzipstream_write_file(filename, state, state_size)) {
+-			LOG_error("rzipstream: Error writing state data to file: %s\n", filename);
+-			goto error;
+-		}
+-		success = 1;
+-	}
+-	else {
+-		if(!filestream_write_file(filename, state, state_size)) {
+-			LOG_error("filestream: Error writing state data to file: %s\n", filename);
+-			goto error;
+-		}
+-		success = 1;
+-	}
+-
+-error:
+-	if (state) free(state);
+-#else
+-	FILE *state_file = fopen(filename, "w");
+-	if (!state_file) {
+-		LOG_error("Error opening state file: %s (%s)\n", filename, strerror(errno));
+-		goto error;
+-	}
+-	if (state_size != fwrite(state, 1, state_size, state_file)) {
+-		LOG_error("Error writing state data to file: %s (%s)\n", filename, strerror(errno));
++	if (CFG_getStateFormat() == STATE_FORMAT_SRM || CFG_getStateFormat() == STATE_FORMAT_SRM_EXTRADOT) writer = rzip_writer;
++#endif
++	if (!Safe_write(filename, state, state_size, writer, SHARED_USERDATA_PATH)) {
++		LOG_error(NOT_WRITTEN);
+ 		goto error;
+ 	}
+ 	success = 1;
+-	error:
++
++error:
+ 	if (state) free(state);
+-	if (state_file) fclose(state_file);
+-#endif
+ 
+ 	sync();
+ 	fast_forward = was_ff;
 diff --git a/workspace/all/minarch/minarch.c b/workspace/all/minarch/minarch.c
 index 82b5d4c..c4b6287 100644
 --- a/workspace/all/minarch/minarch.c

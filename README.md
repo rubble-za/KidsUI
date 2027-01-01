@@ -47,6 +47,12 @@ With two cards, saved games are copied by themselves from the games card to the 
 
 Only saves are copied: no games, settings, colours or Wi-Fi passwords. The copies are ordinary zip files in the folder `KidsUI backup` on the system card, so copy that folder to a PC before you erase that card.
 
+### Power cuts and full cards
+
+A save is written next to the old one and only then takes its place. If the power goes at that moment, the old or the new save is there, never half of one. Save inside the game first, as always. A save that didn't change isn't written again.
+
+KidsUI sets 64 MB aside on the games card, so there is room to save even when the card is full. It does that by itself after a start. If the card is already full, free some space and start the handheld again.
+
 ### Disc games
 
 A PlayStation or other disc game shows once in the list, as its `.cue` file, or as its `.m3u` file for several discs. Its other files have to stay on the card, the game needs them.

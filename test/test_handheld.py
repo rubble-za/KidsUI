@@ -1,6 +1,6 @@
 """Whole-handheld tests: install, kids mode, adult mode, updates. Run as root after build.sh and setup.sh.
 usage: test_handheld.py [part ...]    Screenshots land in work/shots/."""
-import sys,json,re,signal,threading,http.server,functools,socket,http.client
+import sys,json,re,signal,zlib,threading,http.server,functools,socket,http.client
 from harness import *
 from mkpsx import disc,cue
 sys.path.insert(0,T+'/../tools'); import release
@@ -611,9 +611,60 @@ def saves():
         if full(): break
         print('a press got lost or doubled in the slow emulation, opening it again',flush=True); d.tap('B',t=2); d.tap('B',t=2); in_list(d); d.tap('MENU',t=1.5); in_menu(d); row(d,'saves'); time.sleep(3); d.settle()
     check('one card: the Save backup screen opens',full()); d.tap('A',t=2); d.tap('X',t=2); d.shot('sv_onecard2'); check('one card: the screen says why, and offers nothing else',d.same('sv_onecard','sv_onecard2') and not a.has('KidsUI backup')); d.close()
+def powersafe():
+    "saves: written only when changed, whole, plain and compressed, and the space set aside for a full card"
+    a,b=cards(); GB='Saves/GB/'; SAV=GB+'Puzzle Pond.gb.sav'; SRM=GB+'Puzzle Pond.srm'; R4=S+'kidsfree.'
+    subprocess.run(['python3',T+'/mkrom.py',TMP+'/rom-battery','--battery'],check=True); b.put(open(TMP+'/rom-battery','rb').read(),'Roms/Game Boy (GB)/Puzzle Pond.gb')
+    stamp=lambda f: (os.stat(b.p+'/'+f).st_ino,os.stat(b.p+'/'+f).st_mtime_ns) if b.has(f) else None
+    temps=lambda: [os.path.join(r,f) for r,_,fs in os.walk(b.p) for f in fs if f=='kidssave.new']
+    expect=lambda n,base=b'\xff'*8192: bytes([n])+base[1:16]+b'SAFE'+base[20:]
+    def menu(): d.tap('MENU',t=3)
+    def close_menu(): d.tap('B',t=2)
+    def quit(): d.tap('MENU',t=3); d.tap('DOWN',t=1.5); d.tap('A',t=1.5); d.tap('DOWN',t=1.5); d.tap('A',t=1); d.until(lambda: not d.running('minarch.elf') and d.running('nextui.elf'),60,'quit'); d.settle()
+    def again(): d.tap('A'); d.until(lambda: d.running('minarch.elf'),30,'game'); time.sleep(6)
+    def saved(want,f=SAV,read=lambda x: x):
+        try: d.until(lambda: b.has(f) and read(b.get(f))==want,20,'save'); return True
+        except Exception as e: print(e,(b.get(f) or b'')[:24]); return False
+    def rzip(x):
+        if not x or x[:6]!=b'#RZIPv': return None
+        out,at=b'',20
+        while at<len(x): n=int.from_bytes(x[at:at+4],'little'); out+=zlib.decompress(x[at+4:at+4+n]); at+=4+n
+        return out
+    whole=lambda: all(b.get(R4+n)==bytes(16<<20) for n in '1234')
+    def reserve(what):
+        try: d.until(whole,120,'reserve'); check(what,len(glob.glob(b.p+'/'+R4+'*'))==4)
+        except Exception as e: print(e); check(what,False)
+    d=boot(a,b); reserve('after the start four pieces of 16 MB are set aside')
+    play(d); menu(); d.shot('ps_menu'); check('opening the game menu writes the save, counted up from empty',saved(expect(0))); first=stamp(SAV)
+    close_menu(); menu(); time.sleep(2); check('the menu again without a change does not write it',stamp(SAV)==first)
+    close_menu(); quit(); time.sleep(3); check('nor does quitting',stamp(SAV)==first and not temps())
+    again(); menu(); check('played again it counts up',saved(expect(1))); close_menu(); quit()
+    check('and no temporary file is left anywhere',not temps())
+    hand=bytes([40])+os.urandom(8191); b.put(hand,SAV); again(); menu(); check('a save put there by hand loads, the rest of it is kept',saved(expect(41,hand)))
+    close_menu(); before=stamp(SAV); d.nap(); time.sleep(3)
+    states=glob.glob(b.p+'/.userdata/shared/*/*.st*'); print('snapshot sizes',[(os.path.basename(s),os.path.getsize(s)) for s in states])
+    check('sleep writes the snapshot, and leaves the unchanged save alone',len(states)==1 and os.path.getsize(states[0])>0 and stamp(SAV)==before and not temps())
+    quit(); b.put('junk',S+'kidssave.new'); zips=lambda: sorted(glob.glob(a.p+'/KidsUI backup/*/saves-*.zip')); n=len(zips())
+    b.put(b'y',GB+'Rocket Rabbit.gb.sav'); d.nap(); time.sleep(2)
+    try: d.until(lambda: len(zips())>n,40,'backup'); time.sleep(1)
+    except Exception as e: print(e)
+    names=zipfile.ZipFile(zips()[-1]).namelist() if zips() else []
+    check('the backup gets the save and never the temporary file',SAV in names and not any('kidssave' in x for x in names))
+    again(); menu(); check('the next changed save clears the leftover away',saved(expect(42,hand)) and not temps()); close_menu(); quit()
+    again(); time.sleep(5); d.nap(); check('sleep in a game writes the save too',saved(expect(43,hand))); quit(); d.close()
+
+    f=S+'minuisettings.txt'
+    def form(n): b.put(re.sub(rb'saveFormat=\d+\n',b'',b.get(f) or b'')+f'saveFormat={n}\n'.encode(),f)
+    form(1); os.unlink(b.p+'/'+R4+'2')
+    d=boot(a,b); reserve('a piece that was taken is made again at the next start')
+    plain=bytes([7])+os.urandom(100)+bytes(8091); b.put(plain,SRM)
+    play(d); menu(); check('compressed format: written as a compressed file',saved(expect(8,plain),SRM,rzip)); first=stamp(SRM)
+    close_menu(); menu(); time.sleep(2); close_menu(); quit(); time.sleep(3); check('and not rewritten when unchanged',stamp(SRM)==first)
+    again(); menu(); check('it loads again',saved(expect(9,plain),SRM,rzip)); close_menu(); quit(); d.close()
+    form(3); d=boot(a,b); play(d); menu(); check('back to the plain format: the same name is written plain',saved(expect(10,plain),SRM)); close_menu(); quit(); check('and no temporary file is left',not temps()); d.close()
 import io
 from urllib.parse import quote
-parts=dict(install=install,welcome=welcome,colours=colours,adult=adult,controls=controls,anbernic=anbernic,updates=updates,layouts=layouts,wifi=wifi,lights=lights,stickcheck=stickcheck,stickfreeze=lambda: stickcheck(True),stickfix=stickfix,stickmenu=stickmenu,files=files,sleep=sleep,discs=discs,keyboard=keyboard,saves=saves)
+parts=dict(install=install,welcome=welcome,colours=colours,adult=adult,controls=controls,anbernic=anbernic,updates=updates,layouts=layouts,wifi=wifi,lights=lights,stickcheck=stickcheck,stickfreeze=lambda: stickcheck(True),stickfix=stickfix,stickmenu=stickmenu,files=files,sleep=sleep,discs=discs,keyboard=keyboard,saves=saves,powersafe=powersafe)
 for n in sys.argv[1:] or parts:
     print('--',n,flush=True)
     try: parts[n]()

@@ -1,7 +1,8 @@
 // KidsUI save backup as a program: kidsui-saves.elf, run by launch.sh, at sleep and by the screens.
 // usage: kidsui-saves.elf backup <why> [seconds] | status | list | check <id>/<name> | restore <id>/<name> keep|all
-//        | offer | finish | sum <file>
+//        | offer | finish | sum <file> | reserve
 // One fact per line, fields with tabs between. Ends with 0, or with 1 and "error <word> <sentence>".
+#include "kids_safe.c" // first, for _GNU_SOURCE
 #include "saves.c"
 
 #ifndef KIDSUI_VERSION
@@ -125,12 +126,18 @@ int main(int argc, char** argv) {
 		printf("%s\n", hex);
 		return 0;
 	}
+	if (!strcmp(what, "reserve") && argc==2) { // space set aside for saves, see kids_safe.h. No lock: a backup never waits
+		char folder[512];
+		sv_path(&card, ".userdata/shared", folder, sizeof(folder));
+		Safe_topUp(folder);
+		return 0;
+	}
 	static const char* whys[] = { "game", "sleep", "off", "start", "hand" };
 	int backup = !strcmp(what, "backup") && (argc==3 || argc==4), known = 0;
 	for (int i=0; backup && i<5; i++) known |= !strcmp(argv[2], whys[i]);
 	if (!(known || (argc==2 && (!strcmp(what, "status") || !strcmp(what, "list") || !strcmp(what, "offer") || !strcmp(what, "finish"))) ||
 		(argc==3 && !strcmp(what, "check")) || (argc==4 && !strcmp(what, "restore") && (!strcmp(argv[3], "keep") || !strcmp(argv[3], "all"))))) {
-		fprintf(stderr, "usage: %s backup <why> [seconds] | status | list | check <name> | restore <name> keep|all | offer | finish | sum <file>\n", argv[0]);
+		fprintf(stderr, "usage: %s backup <why> [seconds] | status | list | check <name> | restore <name> keep|all | offer | finish | sum <file> | reserve\n", argv[0]);
 		return 2;
 	}
 	if (known && argc==4) { // switching off must not hang here, and ending at any point is safe

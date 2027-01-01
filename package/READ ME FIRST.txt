@@ -92,6 +92,15 @@ public or shared Wi-Fi. For the same reason Chrome blocks the download of single
 games and saves: open its list of downloads and choose "Download insecure file".
 
 
+POWER CUTS AND FULL CARDS
+A new save only takes the place of the old one once it is completely on the
+card. If the power goes at that moment, you have the old or the new save, never
+half of one. Save inside the game first, as always.
+KidsUI keeps 64 MB of the games card (TF2) free for saves, so a game can still
+save when the card is full. If the card was already full before this version,
+delete something and start the handheld again.
+
+
 SAVE BACKUP
 With two cards, saved games are copied from the games card (TF2) to the system
 card (TF1) by themselves: after a game, at sleep and before switching off, and

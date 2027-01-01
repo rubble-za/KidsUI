@@ -22,6 +22,8 @@ jobs:
         run: node test/test_page.mjs
       - name: The save backup
         run: sudo python3 test/test_saves.py
+      - name: Saves a power cut cannot break
+        run: sudo python3 test/test_safe.py
       - name: One entry per disc game
         run: python3 test/test_discs.py
       - name: The stick check
@@ -63,7 +65,7 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      matrix: {part: [install, welcome, colours, adult, controls, anbernic, updates, layouts, wifi, lights, files, sleep, discs, keyboard, stickcheck, stickfreeze, stickfix, stickmenu, saves]}
+      matrix: {part: [install, welcome, colours, adult, controls, anbernic, updates, layouts, wifi, lights, files, sleep, discs, keyboard, stickcheck, stickfreeze, stickfix, stickmenu, saves, powersafe]}
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
