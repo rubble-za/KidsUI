@@ -6,7 +6,7 @@
 // report and memory only read: nothing but the report is opened for writing.
 // fix takes the rest zone per axis out of the joystick driver, which is what makes the stick snap to straight directions.
 // unfix puts it back. Only these two open /dev/mem for writing, and only once the driver's table matched in every value.
-// What they change is in memory only, so switching off undoes it. root goes in front of every /proc, /sys and /dev path,
+// It is two numbers in memory, so switching off undoes it. root goes in front of every /proc, /sys and /dev path,
 // for the tests. report and memory say how it went in one line on stdout, fix and unfix end their log with it.
 #define _GNU_SOURCE
 #include <ctype.h>
@@ -628,9 +628,31 @@ static int pattern(const uint8_t* b, int* o, int* s) { // b: 0xC0 bytes
 typedef struct Match { uint64_t phys; uint32_t loc; int o, s, table, expected; uint8_t b[0xC0]; } Match;
 static Match matches[8];
 static int nmatch;
-// the driver of the RG40XX V, as read on one: its rest zone per axis, and what the other fields hold
-static const int32_t want_rest[4] = {1782,1792,1688,1712}, no_rest[4] = {1,1,1,1}, want_channel[4] = {5,4,3,2};
-#define WANT_TUNING 300 // three fields
+// The driver of the RG40XX V, one record per axis. Every 20 ms, for records 2 and 3 only (the stick, 0 and 1 are not used):
+// reading * scale - middle, made 0 when smaller than the rest zone, then stretched up and down by a percentage.
+// The middle is measured when the system opens the stick, so it differs at every start. NEVER write it: the stick would
+// run to one side. The rest zone is the one that makes it snap
+#define AXES 4
+#define FIRST 2 // the first record that is used
+#define MIDDLE 0x10
+#define ZONE 0x1c
+static const struct { int at; const char* name; } fields[] = {{0,"first number"}, {4,"axis code"}, {8,"highest"}, {0xc,"lowest"},
+	{MIDDLE,"middle"}, {0x14,"scale"}, {0x18,"flag"}, {ZONE,"rest zone"}, {0x20,"stretch up"}, {0x24,"stretch down"}};
+#define NFIELDS (int)(sizeof(fields)/sizeof(fields[0]))
+static const int32_t stock_zone = 300, no_zone = 1;
+static int32_t field(const uint8_t* record, int f) { return fields[f].at==0x18 ? record[0x18] : i32at(record+fields[f].at); }
+static void wanted(int r, int f, int32_t* from, int32_t* to) { // what a field may hold, a changed rest zone aside
+	static const int32_t codes[AXES] = {5,4,3,2}, fixed[NFIELDS] = {0,0,4096,-4096,0,2,1,300,300,300};
+	*from = *to = fields[f].at==4 ? codes[r] : fixed[f];
+	if (fields[f].at!=MIDDLE) return;
+	*from = r<FIRST ? r ? 1792 : 1782 : 400; // only the two of the stick are measured
+	*to = r<FIRST ? *from : 3200;
+}
+static int field_fits(const uint8_t* record, int r, int f) {
+	int32_t got = field(record, f), from, to;
+	wanted(r, f, &from, &to);
+	return (got>=from && got<=to) || (r>=FIRST && fields[f].at==ZONE && got==no_zone);
+}
 
 static int records(const Match* m) { // how many can be read by name
 	if (m->o!=8 || m->s!=0x28) return 0;
@@ -638,43 +660,40 @@ static int records(const Match* m) { // how many can be read by name
 	while (n<4 && is_range(m->b+n*0x28+8)) n++;
 	return n;
 }
-// 1: everything as expected, 2: as KidsUI left it, every rest zone 1, 0: neither
-static int as_expected(const Match* m) {
-	int n = records(m), stock = 1, ones = 1;
-	for (int r=0; r<n; r++) {
-		const uint8_t* p = m->b+r*0x28;
-		if (i32at(p+4)!=want_channel[r] || i32at(p+0x14)!=2 || p[0x18]!=1 || i32at(p+0x1c)!=WANT_TUNING ||
-			i32at(p+0x20)!=WANT_TUNING || i32at(p+0x24)!=WANT_TUNING) return 0;
-		stock &= i32at(p+0x10)==want_rest[r];
-		ones &= i32at(p+0x10)==no_rest[r];
+// 1: everything as expected, 2: as KidsUI left it, both rest zones 1, 3: only one of them, 0: not this driver
+static int fits(const uint8_t* b) { // b: 0xC0 bytes
+	int stock = 1, ones = 1;
+	for (int r=0; r<AXES; r++) {
+		for (int f=0; f<NFIELDS; f++) if (!field_fits(b+r*0x28, r, f)) return 0;
+		if (r<FIRST) continue;
+		stock &= i32at(b+r*0x28+ZONE)==stock_zone;
+		ones &= i32at(b+r*0x28+ZONE)==no_zone;
 	}
-	return n<2 ? 0 : stock ? 1 : ones ? 2 : 0;
+	if (is_range(b+AXES*0x28+8)) return 0; // a fifth one
+	return stock ? 1 : ones ? 2 : 3;
 }
 
-// What fix and unfix may write to is stricter: exactly four records with every field right, each rest zone the driver's
-// own or 1, the count of axes in front of the pointer, and no second table like it
+// What fix and unfix may write to: also the count of axes 12 bytes in front of a pointer to it, and no second table like it
 static const uint8_t* looked; // the kernel's data
 static uint64_t ours;
 static uint8_t ours_b[0xA0];
 static int nours;
-static int is_ours(const uint8_t* b) { // b: 0xC0 bytes
-	for (int r=0; r<4; r++) {
-		const uint8_t* p = b+r*0x28;
-		int32_t rest = i32at(p+0x10);
-		if (i32at(p) || i32at(p+4)!=want_channel[r] || !is_range(p+8) || (rest!=want_rest[r] && rest!=no_rest[r]) ||
-			i32at(p+0x14)!=2 || p[0x18]!=1 || i32at(p+0x1c)!=WANT_TUNING || i32at(p+0x20)!=WANT_TUNING ||
-			i32at(p+0x24)!=WANT_TUNING) return 0;
+static int counted(uint64_t phys, uint64_t delta) { // one pointer with the count is enough, others to the same table do no harm
+	for (uint64_t at=(8-(kdata.start&7))&7; at+8<=kdata.len; at+=8) {
+		uint64_t v;
+		memcpy(&v, looked+at, 8);
+		if (v-delta==phys && at>=12 && u32at(looked+at-12)==AXES) return 1;
 	}
-	return !is_range(b+4*0x28+8);
+	return 0;
 }
-static void keep(uint64_t phys, uint32_t loc, int o, int s, int table, const uint8_t* b) {
-	if (!table && o==8 && s==0x28 && loc>=12 && u32at(looked+loc-12)==4 && is_ours(b) && (!nours || phys!=ours)) {
+static void keep(uint64_t phys, uint32_t loc, int o, int s, int table, const uint8_t* b, uint64_t delta) {
+	if (!table && o==8 && s==0x28 && fits(b) && counted(phys, delta) && (!nours || phys!=ours)) {
 		if (!nours) { ours = phys; memcpy(ours_b, b, sizeof(ours_b)); }
 		if (nours<2) nours++;
 	}
 	Match m = {phys, loc, o, s, table, 0, {0}};
 	memcpy(m.b, b, 0xC0);
-	m.expected = as_expected(&m);
+	m.expected = o==8 && s==0x28 ? fits(b) : 0;
 	int at = -1;
 	for (int i=0; i<nmatch; i++) if (matches[i].phys+matches[i].o==phys+o) { // the same table again
 		if (matches[i].o==8 || o!=8) return;
@@ -689,7 +708,7 @@ static void search_data(const uint8_t* data) { // a table that is not on the hea
 		if (!is_range(data+x)) continue;
 		for (int s=0x18; s<=0x60; s+=4) {
 			if (!is_range(data+x+s)) continue;
-			if (allowed(kdata.start+x-8, 0xC0)) keep(kdata.start+x-8, (uint32_t)(x-8), 8, s, 1, data+x-8);
+			if (allowed(kdata.start+x-8, 0xC0)) keep(kdata.start+x-8, (uint32_t)(x-8), 8, s, 1, data+x-8, 0);
 			int n = 2;
 			while (n<4 && x+(uint64_t)n*s+8<=kdata.len && is_range(data+x+(uint64_t)n*s)) n++;
 			x += (uint64_t)(n-1)*s+4;
@@ -725,12 +744,19 @@ static void search_pointers(const Src* s, const uint8_t* data) {
 		int near = 0, o, stride;
 		for (int k=0; k<=0x20; k+=4) near |= is_range(b+k);
 		if (!near || !rd(s, p[i].phys+0x28, b+0x28, 0xC0-0x28, 8)) continue;
-		if (pattern(b, &o, &stride)) keep(p[i].phys, p[i].loc, o, stride, 0, b);
+		if (pattern(b, &o, &stride)) keep(p[i].phys, p[i].loc, o, stride, 0, b, s->delta);
 	}
 	say("Followed %d pointers.", followed);
 	free(p);
 }
 
+static void show_bytes(const Match* m) {
+	for (int i=0; i<0xC0; i+=16) {
+		char hex[16*3+1] = "";
+		for (int k=0; k<16; k++) snprintf(hex+k*3, 4, " %02x", m->b[i+k]);
+		say("  %02x:%s", i, hex);
+	}
+}
 static void show(const Match* m, const uint8_t* data) {
 	say("\nFound at physical 0x%llx, first range at +0x%x, %#x bytes to the next.", (unsigned long long)m->phys, m->o, m->s);
 	if (m->table) say("It is a static table in the kernel's data, at +0x%x.", m->loc);
@@ -742,23 +768,17 @@ static void show(const Match* m, const uint8_t* data) {
 			if (at>=0 && (uint64_t)at+4<=kdata.len) say("  %+d: %u (0x%x)", k, u32at(data+at), u32at(data+at));
 		}
 	}
-	for (int i=0; i<0xC0; i+=16) {
-		char hex[16*3+1] = "";
-		for (int k=0; k<16; k++) snprintf(hex+k*3, 4, " %02x", m->b[i+k]);
-		say("  %02x:%s", i, hex);
-	}
+	show_bytes(m);
 	for (int r=0; r<records(m); r++) {
 		const uint8_t* p = m->b+r*0x28;
-		const struct { const char* name; int at; int32_t want; int byte; } fields[] = {
-			{"channel",0x04,want_channel[r],0}, {"highest",0x08,4096,0}, {"lowest",0x0c,-4096,0}, {"rest zone",0x10,want_rest[r],0},
-			{"scale",0x14,2,0}, {"flag",0x18,1,1}, {"tuning 1",0x1c,WANT_TUNING,0}, {"tuning 2",0x20,WANT_TUNING,0},
-			{"tuning 3",0x24,WANT_TUNING,0}};
 		say("Axis %d:", r);
-		for (int f=0; f<9; f++) {
-			int32_t got = fields[f].byte ? p[fields[f].at] : i32at(p+fields[f].at);
-			if (fields[f].at==0x10 && m->expected==2) say("  %s %d, changed by KidsUI", fields[f].name, got);
-			else if (got==fields[f].want) say("  %s %d, as expected", fields[f].name, got);
-			else say("  %s %d, DIFFERENT, expected %d", fields[f].name, got, fields[f].want);
+		for (int f=1; f<NFIELDS; f++) {
+			int32_t got = field(p, f), from, to;
+			wanted(r, f, &from, &to);
+			if (got>=from && got<=to) say("  %s %d, as expected", fields[f].name, got);
+			else if (field_fits(p, r, f)) say("  %s %d, changed by KidsUI", fields[f].name, got);
+			else if (from==to) say("  %s %d, DIFFERENT, expected %d", fields[f].name, got, from);
+			else say("  %s %d, DIFFERENT, expected %d to %d", fields[f].name, got, from, to);
 		}
 	}
 }
@@ -794,6 +814,36 @@ static void find_tables(Src* src, const uint8_t* data) {
 	}
 }
 
+// for the log: what keeps a table from being the one fits() and keep() accept. Decides nothing
+static void explain(const Match* m, const uint8_t* data, uint64_t delta) {
+	if (m->table) { say("Smooth stick: not used, it is a static table."); return; }
+	if (m->o!=8 || m->s!=0x28) { say("Smooth stick: not used, its records are laid out differently."); return; }
+	int wrong = 0;
+	for (int r=0; r<4; r++) {
+		const uint8_t* p = m->b+r*0x28;
+		for (int f=0; f<NFIELDS; f++) {
+			if (field_fits(p, r, f)) continue;
+			int32_t from, to;
+			wanted(r, f, &from, &to);
+			say("Smooth stick: axis %d has %d as %s, at +0x%02x, expected %d%s", r, field(p, f), fields[f].name, fields[f].at, from, from<to ? " or more" : "");
+			wrong = 1;
+		}
+	}
+	if (is_range(m->b+4*0x28+8)) { say("Smooth stick: there is a fifth record."); wrong = 1; }
+	int shown = 0, right = 0;
+	for (uint64_t at=(8-(kdata.start&7))&7; at+8<=kdata.len && shown<16; at+=8) {
+		uint64_t v;
+		memcpy(&v, data+at, 8);
+		if (v-delta!=m->phys) continue;
+		uint32_t count = at>=12 ? u32at(data+at-12) : 0;
+		say("Smooth stick: a pointer to it at +0x%llx, with %u in front", (unsigned long long)at, count);
+		shown++;
+		right |= count==AXES;
+	}
+	if (!right && shown<16) { say("Smooth stick: none of them has %d in front.", AXES); wrong = 1; }
+	if (!wrong) say("Smooth stick: this table is as expected.");
+}
+
 static const char* look(void) {
 	uint8_t* data = prepare();
 	if (!data) return "unreadable";
@@ -823,7 +873,7 @@ static const char* look(void) {
 	find_tables(&src, data);
 
 	int expected = 0, fixed = 0;
-	for (int i=0; i<nmatch; i++) { show(&matches[i], data); expected |= matches[i].expected==1; fixed |= matches[i].expected==2; }
+	for (int i=0; i<nmatch; i++) { show(&matches[i], data); explain(&matches[i], data, src.delta); expected |= matches[i].expected==1; fixed |= matches[i].expected>1; }
 	if (nmatch) {
 		say("\nReading each once more ...");
 		save();
@@ -854,29 +904,29 @@ static const char* look(void) {
 // fix and unfix: the rest zones of the driver's table. The log is on stdout
 
 static int write_fd = -1;
-static uint64_t may_write[4]; // the four rest zones of the table that matched
+static uint64_t may_write[AXES-FIRST]; // the rest zones of the table that matched, nothing else
 
 // the only thing that writes to memory
 static int wr32(const Src* s, uint64_t phys, int32_t value) {
 	int i = 0;
-	while (i<4 && may_write[i]!=phys) i++;
-	if (i==4 || (phys&3) || !allowed(phys, 4)) return 0;
+	while (i<AXES-FIRST && may_write[i]!=phys) i++;
+	if (i==AXES-FIRST || (phys&3) || !allowed(phys, 4)) return 0;
 	if (pwrite(write_fd, &value, 4, (off_t)phys)!=4) return 0;
 	int32_t back = 0;
 	return rd(s, phys, &back, 4, 4) && back==value;
 }
-static int write_rests(const Src* s, const int32_t* to) { // all four are tried
+static int write_zones(const Src* s, int32_t to) { // both are tried
 	int ok = 1;
-	for (int r=0; r<4; r++) if (!wr32(s, may_write[r], to[r])) ok = 0;
+	for (int i=0; i<AXES-FIRST; i++) if (!wr32(s, may_write[i], to)) ok = 0;
 	return ok;
 }
-static int rests_are(const int32_t* to) { // as they were when the table was found
-	for (int r=0; r<4; r++) if (i32at(ours_b+r*0x28+0x10)!=to[r]) return 0;
+static int zones_are(int32_t to) { // as they were when the table was found
+	for (int r=FIRST; r<AXES; r++) if (i32at(ours_b+r*0x28+ZONE)!=to) return 0;
 	return 1;
 }
 
-// 1 when the rest zones are now to[] and nothing else changed. When it goes wrong the driver's own are put back
-static int change(const Src* s, const int32_t* to) {
+// 1 when the rest zones are now to and nothing else changed. When it goes wrong the driver's own are put back
+static int change(const Src* s, int32_t to) {
 	char p[PATHLEN];
 	write_fd = full(p, "/dev/mem") ? open(p, O_WRONLY|O_CLOEXEC) : -1;
 	if (write_fd<0) { say("/dev/mem cannot be written: %s", strerror(errno)); return 0; }
@@ -884,18 +934,18 @@ static int change(const Src* s, const int32_t* to) {
 	int ok = 0;
 	if (!rd(s, ours, now, sizeof(now), 8) || memcmp(now, ours_b, sizeof(now))) say("The table changed, so nothing is written.");
 	else {
-		for (int r=0; r<4; r++) {
-			may_write[r] = ours + r*0x28 + 0x10;
-			memcpy(now+r*0x28+0x10, &to[r], 4); // what it has to look like afterwards
+		for (int r=FIRST; r<AXES; r++) {
+			may_write[r-FIRST] = ours + r*0x28 + ZONE;
+			memcpy(now+r*0x28+ZONE, &to, 4); // what it has to look like afterwards
 		}
-		ok = write_rests(s, to);
+		ok = write_zones(s, to);
 		if (ok) {
 			usleep(200000); // the driver reads the stick every 20 ms
 			ok = rd(s, ours, after, sizeof(after), 8) && !memcmp(after, now, sizeof(after));
 		}
 		if (!ok) {
 			say("That did not work, so the driver's own rest zones are put back.");
-			if (write_rests(s, want_rest)) ok = to==want_rest;
+			if (write_zones(s, stock_zone)) ok = to==stock_zone;
 		}
 	}
 	close(write_fd);
@@ -911,9 +961,13 @@ static int find(Src* s) {
 	s->fd = open_ro("/dev/mem");
 	if (s->fd<0) say("/dev/mem: %s", strerror(errno));
 	else if (read_data(s, data)) find_tables(s, data);
+	for (int i=0; i<nmatch; i++) {
+		say("A table at physical 0x%llx%s", (unsigned long long)matches[i].phys, matches[i].table ? ", static" : "");
+		show_bytes(&matches[i]);
+		explain(&matches[i], data, s->delta);
+	}
 	free(data);
 	looked = NULL;
-	for (int i=0; i<nmatch; i++) say("A table at physical 0x%llx%s", (unsigned long long)matches[i].phys, matches[i].table ? ", static" : "");
 	say("Tables of this driver: %s.", !nours ? "none" : nours==1 ? "one" : "more than one");
 	return nours==1;
 }
@@ -954,8 +1008,9 @@ static void kernel(char* to, int max) { // the first line of /proc/version
 
 // state: one line that says why the next start should leave the stick alone. No file: go ahead
 static const char* fix(const char* state) {
-	char line[600], version[512];
-	kernel(version, sizeof(version));
+	char line[600], version[512] = KIDSUI_VERSION " "; // another KidsUI or another kernel is worth a new look
+	size_t own = strlen(version);
+	kernel(version+own, (int)(sizeof(version)-own));
 	int got = read_state(state, line, sizeof(line));
 	if (got) {
 		const char* why = got<0 ? "the state file cannot be read" :
@@ -963,7 +1018,7 @@ static const char* fix(const char* state) {
 			!strcmp(line, "off") ? "switched off" :
 			!strcmp(line, "failed") ? "it did not work before" :
 			strncmp(line, "other ", 6) ? "the state file says something unknown" :
-			!strcmp(line+6, version) ? "not this driver" : NULL; // another kernel is worth a new look
+			!strcmp(line+6, version) ? "not this driver" : NULL;
 		if (why) { say("fix skipped %s", why); return NULL; }
 	}
 	// there until the end: a handheld that freezes on the way is not tried again
@@ -973,7 +1028,7 @@ static const char* fix(const char* state) {
 	}
 	save();
 	static Src src;
-	const char* result = !find(&src) ? "fix other" : rests_are(no_rest) || change(&src, no_rest) ? "fix on" : "fix failed";
+	const char* result = !find(&src) ? "fix other" : zones_are(no_zone) || change(&src, no_zone) ? "fix on" : "fix failed";
 	if (!strcmp(result, "fix on")) {
 		if (unlink(state)) say("The state file could not be removed.");
 		sync_folder(state);
@@ -988,7 +1043,7 @@ static const char* fix(const char* state) {
 static const char* unfix(const char* state) {
 	static Src src;
 	int ok = 1;
-	if (find(&src) && !rests_are(want_rest)) ok = change(&src, want_rest);
+	if (find(&src) && !zones_are(stock_zone)) ok = change(&src, stock_zone);
 	if (!write_state(state, "off")) {
 		say("The state file could not be written.");
 		ok = 0;

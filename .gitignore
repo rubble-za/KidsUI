@@ -3,6 +3,10 @@ release/
 private/
 *.exe
 __pycache__/
+# Anbernic's system, never to be shared
+*.7z
+*.[iI][mM][gG]
+*.[iI][mM][gG].*
 # kept private or no longer used
 HANDOVER.md
 CLAUDE.md

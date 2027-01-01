@@ -48,7 +48,7 @@ A short press of A types the key. Holding A for half a second types the small ch
 
 ### Smooth stick
 
-The driver that reads the stick ignores small movements for each direction on its own, which makes the stick snap to straight up, down, left and right. Smooth stick takes that away at every start and KidsUI uses a round rest zone instead. It changes a few numbers in memory only, so switching off undoes it, and it leaves a driver it does not recognise alone. **Controls**, then **Smooth stick** in the adult menu switches it off or on. Calibrate the stick afterwards, also if it drifts.
+The driver that reads the stick ignores small movements for each direction on its own, which makes the stick snap to straight up, down, left and right. Smooth stick takes that away at every start and KidsUI uses a round rest zone instead. It changes a few numbers in memory only, so switching off undoes it, and it leaves a driver it does not recognise alone. **Controls**, then **Smooth stick** in the adult menu switches it off or on. Calibrate the stick afterwards. The handheld measures the stick's middle while it starts, so leave it alone then. If it drifts, restart without touching it, and calibrate if that doesn't help.
 
 ### Stick check
 

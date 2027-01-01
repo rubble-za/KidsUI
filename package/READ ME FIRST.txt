@@ -94,8 +94,10 @@ up, down, left and right. Smooth stick stops that, and is on by itself.
 - It changes a few numbers in the handheld's memory only. It is set again at
   every start, and gone once the handheld is switched off.
 - To switch it off or on: adult mode, "Controls", "Smooth stick".
-- Then check the middle with "Stick calibration". If the stick drifts,
-  calibrate it.
+- Then check the middle with "Stick calibration".
+- Leave the stick alone while the handheld starts, that is when its middle is
+  measured. If it drifts, switch off and on without touching it. If it still
+  drifts, calibrate it.
 - If it says "Not for this handheld", or did not work last time, KidsUI leaves
   the stick alone.
 

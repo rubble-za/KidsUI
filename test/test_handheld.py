@@ -138,9 +138,9 @@ def stickcheck(frozen=False):
         if shots: hold('sc_saving','report',25); hold('sc_looking','memory')
         d.until(lambda: 'Finished.' in report() or 'was not looked at' in report(),120,'report'); time.sleep(3); d.settle()
     if frozen: return stickfreeze(d,a,b,REP,OLD,MARK,report,forget,roll,check_stick)
-    row(d,'check'); d.settle(); d.shot('sc_ask'); check_stick(True); d.shot('sc_result'); text=report()
+    row(d,'check'); d.settle(); d.shot('sc_ask'); check_stick(True); d.shot('sc_result'); time.sleep(1); text=report()
     check('the report is in Saves, with the roll and the verdict',text.startswith('KidsUI stick check') and 'Verdict: the stick snaps' in text and re.search(r'^\d+ -?\d{4} 0$',text,re.M) and '-- the rest ends, rolling begins --' in text)
-    check('and the driver part ran to the end','== The driver in memory ==' in text and text.endswith('Finished.\n'))
+    check('and the driver part ran to the end','== The driver in memory ==' in text and '\nFinished.\n' in text); check('with what smooth stick said at the start after it',text.rstrip().endswith('fix other') and '== Smooth stick, last run ==' in text)
     check('no trace of the attempt is left, and it stays adult mode',not b.has(MARK) and d.tmp('kidsui-adult') and d.running('settings.elf'))
     d.tap('A',t=1.5); d.shot('sc_menu'); check('OKAY goes back to the menu',not d.same('sc_result','sc_menu'))
     forget(); d.tap('A',t=1.5); d.tap('A',t=1.5); d.tap('B',t=1.5); d.settle(); d.shot('sc_back_rest'); check('B while the stick rests: no report',not b.has(REP) and d.same('sc_menu','sc_back_rest'))
@@ -162,7 +162,7 @@ def stickfreeze(d,a,b,REP,OLD,MARK,report,forget,roll,check_stick):
     d.close()
     # with memory to find a table in: the handheld's own /proc files are covered with pretend ones
     d=boot(a,b,proc=fake_proc(TMP+'/stickproc')); unlock(d); row(d,'check'); check_stick(True); d.shot('sc_found'); text=report()
-    check('the table in memory is found',text.count('Found at physical 0x60000000')==1 and 'rest zone 1782, as expected' in text and 'DIFFERENT' not in text and text.endswith('Finished.\n'))
+    check('the table in memory is found',text.count('Found at physical 0x60000000')==1 and 'rest zone 300, as expected' in text and 'DIFFERENT' not in text and 'Smooth stick: this table is as expected.' in text and '\nFinished.\n' in text)
     check('and the screen says so',not d.same('sc_found','sc_skipped') and not b.has(MARK)); d.close()
 FIX,FIXLOG=S+'kidsui-stick-fix','.userdata/h700/logs/stickfix.txt'
 def fixed(d,b,line,what):
@@ -179,8 +179,8 @@ def stickfix():
     d=start(); fixed(d,b,'fix on','the start sets it'); check('the rest zones in memory are 1, and no state file is left',rests(m)==SMOOTH and not b.has(FIX)); d.close()
     d=start(); fixed(d,b,'fix on','and the next start again'); check('in the fresh memory too',rests(m)==SMOOTH); d.close()
     b.put('trying\n',FIX); d=start(); fixed(d,b,'fix skipped an earlier attempt did not finish','after an attempt that froze it is skipped'); check('memory is untouched and the handheld starts',rests(m)==STOCK and d.running('nextui.elf') and b.get(FIX)==b'trying\n'); d.close()
-    os.unlink(b.p+'/'+FIX); other=(0x500,)*4; d=start(other); fixed(d,b,'fix other','another driver is recognised'); check('untouched, and remembered',rests(m)==other and (b.get(FIX) or b'').startswith(b'other Linux')); d.close()
-    d=start(); fixed(d,b,'fix skipped not this driver','and not looked at again'); check('memory untouched',rests(m)==STOCK)
+    os.unlink(b.p+'/'+FIX); other=(0x500,)*2; d=start(other); fixed(d,b,'fix other','another driver is recognised'); check('untouched, and remembered',rests(m)==other and (b.get(FIX) or b'').startswith(b'other 0.3.')); d.close()
+    d=start(); fixed(d,b,'fix skipped not this driver','and not looked at again'); check('the log of the run before is kept, with what was not right',b'axis 2 has 1280 as rest zone' in (b.get(FIXLOG.replace('.txt','-before.txt')) or b'')); check('memory untouched',rests(m)==STOCK)
     unlock(d); row(d,'smooth'); d.settle(); d.shot('ss_other'); d.tap('A',t=1); fixed(d,b,'fix on','TRY AGAIN looks again'); check('and sets it when it is this driver after all',rests(m)==SMOOTH and not b.has(FIX)); d.close()
 def stickmenu():
     "Controls, Smooth stick: off stays off after a restart, and on again"
@@ -243,7 +243,7 @@ def layouts():
         unlock(d,'2468'); check('the parent\'s own code still works',d.tmp('kidsui-adult')); d.close(); d=boot(a,b); check('and it starts again',True); d.close()
     new=zipfile.ZipFile(io.BytesIO(pkg('TF2 card/MinUI.zip'))); version=new.read('.system/kidsui-version')
     check('NextUI\'s button test is not in the package',not any(n.startswith('Tools/h700/Input.pak') for n in new.namelist()))
-    for v in ('0.3.1','0.3.2','0.3.3','0.3.4','0.3.5','0.3.6','0.3.7','0.3.8'):
+    for v in ('0.3.1','0.3.2','0.3.3','0.3.4','0.3.5','0.3.6','0.3.7','0.3.8','0.3.9'):
         older=T+f'/../release/KidsUI-{v}-RG40XX.zip'
         if not os.path.exists(older) or os.path.realpath(older)==os.path.realpath(PKG): continue
         a,b=cards(); a.put(pkg('TF1 card/dmenu.bin',older),'dmenu.bin'); zipfile.ZipFile(io.BytesIO(pkg('TF2 card/MinUI.zip',older))).extractall(b.p); sh(f'chmod -R a+x {b.p}/.system {b.p}/Tools')

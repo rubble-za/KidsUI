@@ -16,26 +16,27 @@ HEAP=0x60000000
 KOFF=0x10000 # where memory starts in the fake /proc/kcore
 BASES=(0xffffffc000000000,0xffff800000000000,0xffff000000000000)
 DELTA=(BASES[0]-RAM)&M64
-STOCK=(1782,1792,1688,1712) # the driver's rest zones on the RG40XX V
-SMOOTH=(1,1,1,1) # and as KidsUI leaves them
+STOCK=(300,300) # the driver's rest zones for the two axes of the stick on the RG40XX V
+SMOOTH=(1,1) # and as KidsUI leaves them
+MIDDLE=(1782,1792,1726,1728) # the last two are measured at every start
 VERSION='Linux version 4.9.170 (test)'
 def iomem(zero=False):
     rows=[(0,RAM,RAM_LEN,'System RAM'),(2,*CODE,'Kernel code'),(2,*DATA,'Kernel data'),(2,*RESERVED,'reserved'),(0,0x01c00000,0x1000,'/soc/uart')]
     return ''.join(' '*i+('00000000-00000000' if zero else f'{a:08x}-{a+n-1:08x}')+f' : {name}\n' for i,a,n,name in rows)
 KALLSYMS=('ffffff8008080000 T _text\nffffff8009200000 D _sdata\nffffff80087f1000 t adc_joystick_init\n'
           'ffffff8008100000 T something_else\nffffff8009400000 B _end\nffffff8009000000 d joypad_table\t[joypad]\nffffff8008200000 T _text_other\n')
-def table(rest=STOCK,axes=4):
+def table(rest=STOCK,axes=4,middle=MIDDLE):
     "the driver's records, one per axis"
-    return b''.join(struct.pack('<iiiiiiB3xiii',0,(5,4,3,2)[i],4096,-4096,rest[i],2,1,300,300,300) for i in range(axes))
+    return b''.join(struct.pack('<iiiiiiB3xiii',0,(5,4,3,2)[i],4096,-4096,middle[i],2,1,(300,300,*rest)[i],300,300) for i in range(axes))
 def kdata(blocks,at,value): blocks[DATA[0]+at]=struct.pack('<Q',value&M64)
-def memory(delta=DELTA,rest=STOCK,found=True,static=False):
+def memory(delta=DELTA,rest=STOCK,found=True,static=False,middle=MIDDLE):
     "physical address -> bytes: the kernel's data with a pointer to the table, and pointers that must lead nowhere"
     b={}
     if found and not static:
-        b[HEAP]=table(rest); kdata(b,0x1000,delta+HEAP); b[DATA[0]+0xff4]=struct.pack('<I',4)
+        b[HEAP]=table(rest,middle=middle); kdata(b,0x1000,delta+HEAP); b[DATA[0]+0xff4]=struct.pack('<I',4)
     if static: b[DATA[0]+0x8000]=table(rest)
     # whole tables where nothing may be read, or where a pointer may not lead
-    bad=table((0x111,0x222,0x333,0x444))
+    bad=table((0x333,0x444))
     for i,to in enumerate((RESERVED[0]+0x100,DT[0]+0x100,0x10000000,HEAP+0x100004,CODE[0]+0x1000,RAM+RAM_LEN-0x40)):
         if to==RAM+RAM_LEN-0x40: b[to]=bad[:0x40]
         else: b[to]=bad
@@ -68,8 +69,8 @@ def fake_mem(path,rest=STOCK):
     "for the emulated handheld: its /dev/mem, and what to put over its /proc/iomem"
     b=memory(rest=rest); del b[DT[0]+0x100]; write_devmem(path,b); return iomem().encode()
 def rests(path):
-    "the four rest zones of the table in a fake /dev/mem"
-    with open(path,'rb') as f: return tuple(struct.unpack('<i',os.pread(f.fileno(),4,HEAP+i*0x28+0x10))[0] for i in range(4))
+    "the two rest zones of the table in a fake /dev/mem"
+    with open(path,'rb') as f: return tuple(struct.unpack('<i',os.pread(f.fileno(),4,HEAP+i*0x28+0x1c))[0] for i in (2,3))
 
 ###############################
 # pretend stick
@@ -185,7 +186,7 @@ ssize_t __wrap_pwrite(int fd, const void* from, size_t n, off_t at) {
 	if (fail && (count==atoi(fail) || (strchr(fail, '+') && count>atoi(fail)))) { errno = EIO; return -1; }
 	if (lose && count==atoi(lose)) return n;
 	ssize_t r = __real_pwrite(fd, from, n, at);
-	if (count==4) poke();
+	if (count==2) poke(); // both rest zones are written
 	return r;
 }
 int __wrap_open(const char* path, int flags, ...) {
@@ -264,7 +265,7 @@ def maths(W):
         p=circle(share*4096); got=out(p); check(f'no direction is bent at {share:.0%}',turned(p,got)<.003,turned(p,got))
     middle0,middle1=(-4096,0,4096)*2,(-4095,1,4097)*2
     check('a calibration with middle 0: 10%',zero(out([(409,0),(0,-409),(287,287)],middle0)) and not zero(out([(413,0)],middle0)))
-    check('any other calibration: 6%',zero(out([(245,1),(1,-243)],middle1)) and not zero(out([(288,1)],middle1)) and not zero(out([(287,1)],(-4096,0,4096,-4095,1,4097))))
+    check('any other calibration: 8%',zero(out([(327,1),(1,-325)],middle1)) and not zero(out([(331,1)],middle1)) and not zero(out([(331,1)],(-4096,0,4096,-4095,1,4097))))
     p=circle(.6*4096); got=out(p,middle0); check('calibrated: no direction is bent either',turned(p,got)<.003,turned(p,got))
 
 def snapshot(folder):
@@ -362,10 +363,10 @@ def main():
     said,text,at=search()
     check('the table is found',said=='memory found' and at==['0x60000000'],(said,at,text))
     check('through /proc/kcore, and /dev/mem reads the same','through /proc/kcore' in text and 'through /dev/mem: the same' in text and 'half a second later it was the same' in text)
-    check('with the pointer, what is around it, and the fields by name','pointer to it is at +0x1000' in text and '-12: 4 (0x4)' in text and 'Axis 3:' in text and 'rest zone 1782, as expected' in text and 'DIFFERENT' not in text,text)
+    check('with the pointer, what is around it, and the fields by name','pointer to it is at +0x1000' in text and '-12: 4 (0x4)' in text and 'Axis 3:' in text and 'rest zone 300, as expected' in text and 'middle 1726, as expected' in text and 'DIFFERENT' not in text,text)
     check('the ranges never read are listed','0x48000000 - 0x481fffff' in text and '0x50000000 - 0x500fffff' in text)
     said,text,at=search(memory(rest=SMOOTH)); check('all rest zones 1: fixed',said=='memory fixed' and at==['0x60000000'] and 'rest zone 1, changed by KidsUI' in text and 'DIFFERENT' not in text,(said,text))
-    said,text,at=search(memory(rest=(0x500,)*4)); check('other values: other',said=='memory other' and 'DIFFERENT, expected 1782' in text,(said,text))
+    said,text,at=search(memory(rest=(0x500,)*2)); check('other values: other',said=='memory other' and 'DIFFERENT, expected 300' in text,(said,text))
     said,text,at=search(memory(found=False)); check('no table: missing',said=='memory missing' and not at and re.search(r'Followed [1-9]\d* pointers',text),(said,text))
     said,text,at=search(memory(static=True)); check('a static table in the kernel data',said=='memory found' and at==['0x41208000'] and 'static table' in text,(said,at,text))
     end=RAM+RAM_LEN-0xc0; b=memory(found=False); del b[RAM+RAM_LEN-0x40]; b[end]=table(); kdata(b,0x1000,DELTA+end)
@@ -390,7 +391,7 @@ def main():
     else: print('SKIP: reads and writes were not watched, the second build failed')
 
     # smooth stick
-    RESTS=[HEAP+i*0x28+0x10 for i in range(4)]
+    RESTS=[HEAP+i*0x28+0x1c for i in (2,3)]
     def root(blocks=None,version=VERSION,devmem=True,zero=False):
         blocks=memory() if blocks is None else blocks; r=new(); put(r,'proc/iomem',iomem(zero)); put(r,'proc/version',version+'\nsecond line\n')
         if devmem: os.makedirs(r+'/dev'); write_devmem(r+'/dev/mem',blocks)
@@ -401,7 +402,7 @@ def main():
     def holds(r,blocks,rest=None):
         "the fake memory is as it was made, but for the rest zones"
         want=dict(blocks)
-        if rest: t=bytearray(want[HEAP]); [struct.pack_into('<i',t,i*0x28+0x10,v) for i,v in enumerate(rest)]; want[HEAP]=bytes(t)
+        if rest: t=bytearray(want[HEAP]); [struct.pack_into('<i',t,i*0x28+0x1c,v) for i,v in zip((2,3),rest)]; want[HEAP]=bytes(t)
         with open(r+'/dev/mem','rb') as f: return os.fstat(f.fileno()).st_size==RAM+RAM_LEN and all(os.pread(f.fileno(),len(x),at)==x for at,x in want.items())
     def fix(r,cmd='fix',watch=False,env={},at=None):
         "returns the last line, and with watch what was written and opened"
@@ -425,23 +426,23 @@ def main():
     check('unfix: off, memory exactly as before',fix(r,'unfix')=='fix off' and holds(r,b) and state(r)=='off\n')
     check('and the next start leaves it alone',fix(r)=='fix skipped switched off' and holds(r,b) and state(r)=='off\n')
     os.unlink(r+'-state'); check('without the state file it is on again',fix(r)=='fix on' and holds(r,b,SMOOTH))
-    r,b=root(memory(rest=(1,1792,1,1712))); check('changed in part: completed',fix(r)=='fix on' and holds(r,b,SMOOTH))
-    r,b=root(memory(rest=(1,1792,1,1712))); check('changed in part: undone',fix(r,'unfix')=='fix off' and holds(r,b,STOCK))
+    r,b=root(memory(rest=(1,300))); check('changed in part: completed',fix(r)=='fix on' and holds(r,b,SMOOTH))
+    r,b=root(memory(rest=(1,300))); check('changed in part: undone',fix(r,'unfix')=='fix off' and holds(r,b,STOCK))
     r,b=root(); check('unfix when never on',fix(r,'unfix')=='fix off' and holds(r,b) and state(r)=='off\n')
 
     if spy:
         r,b=root(); said,lines=fix(r,watch=True)
-        check('four writes of four bytes, to the rest zones, each of 1',said=='fix on' and writes(lines)==[(a,4,1) for a in RESTS],lines)
+        check('two writes of four bytes, to the rest zones of the stick, each of 1. Never to a middle',said=='fix on' and writes(lines)==[(a,4,1) for a in RESTS],lines)
         check('/dev/mem is opened for writing once, and nothing but it and the state file',[l[1] for l in lines if l[0]=='open']==[r+'-state',r+'/dev/mem'],lines)
         first=next((i for i,l in enumerate(lines) if l[0]=='pwrite'),0)
         check('trying is on the card before the first write',lines[first][4]=='trying' and ['fsync',r+'-state'] in lines[:first] and ['fsync',os.path.dirname(r)] in lines[:first],lines)
         said,lines=fix(r,watch=True); check('already on: nothing written, /dev/mem not opened for writing',said=='fix on' and not writes(lines) and not opened(lines,r),lines)
-        said,lines=fix(r,'unfix',watch=True); check('unfix writes the driver\'s own four',said=='fix off' and writes(lines)==[(a,4,v) for a,v in zip(RESTS,STOCK)] and holds(r,b),lines)
+        said,lines=fix(r,'unfix',watch=True); check('unfix writes the driver\'s own two',said=='fix off' and writes(lines)==[(a,4,v) for a,v in zip(RESTS,STOCK)] and holds(r,b),lines)
 
         def untouched(what,said_want,blocks=None,state_want='other',**k):
             r,b=root(blocks,**k); said,lines=fix(r,watch=True)
             good=said==said_want and not writes(lines) and not opened(lines,r) and (not k.get('devmem',True) or holds(r,b))
-            if state_want=='other': good=good and state(r)==f'other {VERSION}\n'
+            if state_want=='other': good=good and state(r)==f'other test {VERSION}\n'
             check(f'{what}: {said_want}, nothing written',good,(said,state(r),lines))
             return r,b
         def changed(record,at,rest=STOCK):
@@ -450,9 +451,18 @@ def main():
             else: struct.pack_into('<i',t,p,struct.unpack_from('<i',t,p)[0]+5)
             m[HEAP]=bytes(t); return m
         for i in range(4):
-            for at in (0,4,8,0xc,0x10,0x14,0x18,0x1c,0x20,0x24): untouched(f'record {i}, another value at +{at:#x}','fix other',changed(i,at))
+            for at in (0,4,8,0xc,0x10,0x14,0x18,0x1c,0x20,0x24):
+                if not (i>1 and at==0x10): untouched(f'record {i}, another value at +{at:#x}','fix other',changed(i,at))
+        for what,m,word in (('a value','v','axis 2 has 305 as rest zone, at +0x1c, expected 300'),('the count','c','none of them has 4 in front')):
+            x=changed(2,0x1c) if m=='v' else memory()
+            if m=='c': x[DATA[0]+0xff4]=struct.pack('<I',5)
+            r,b=root(x); q=run('fix',r+'-state',r); check(f'the log names {what} that is not right',word in q and q.endswith('fix other'),q)
         untouched('another value beside rest zones of 1','fix other',changed(2,0x1c,SMOOTH))
-        untouched('the rest zones in another order','fix other',memory(rest=(1792,1782,1688,1712)))
+        for m in ((1782,1792,1688,1712),(1782,1792,400,3200)):
+            r,b=root(memory(middle=m)); said,lines=fix(r,watch=True); check(f'middles of {m[2:]} at this start: on, and they stay',said=='fix on' and writes(lines)==[(a,4,1) for a in RESTS] and holds(r,b,SMOOTH),(said,lines))
+        x=memory(); kdata(x,0x800,DELTA+HEAP); r,b=root(x); said,lines=fix(r,watch=True); check('a second pointer to the table, lower in memory: on',said=='fix on' and len(writes(lines))==2 and holds(r,b,SMOOTH),(said,lines))
+        for m in ((1782,1792,399,1728),(1782,1792,1726,3201),(1782,1792,1726,1),(1792,1782,1726,1728)): untouched(f'middles of {m}','fix other',memory(middle=m))
+        for m in (memory(rest=(300,1)),): r,b=root(m); said,lines=fix(r,watch=True); check('one of two already changed: both written, nothing else',said=='fix on' and all(w[0] in RESTS for w in writes(lines)) and holds(r,b,SMOOTH),(said,lines))
         for axes in (3,5):
             m=memory(); m[DATA[0]+0xff4]=struct.pack('<I',axes); untouched(f'{axes} axes in front of the pointer','fix other',m)
         m=memory(); m[HEAP]=table(axes=2); untouched('only two records','fix other',m)
@@ -466,17 +476,18 @@ def main():
         r,b=root(memory(found=False)); check('unfix with no table: off',fix(r,'unfix')=='fix off' and state(r)=='off\n')
         r,b=root(devmem=False); check('unfix without /dev/mem: off',fix(r,'unfix')=='fix off' and state(r)=='off\n')
 
-        for text in ('trying\n','off\n','failed\n','garbage\n','',f'other {VERSION}\n'):
+        for text in ('trying\n','off\n','failed\n','garbage\n','',f'other test {VERSION}\n'):
             r,b=root(); open(r+'-state','w').write(text); said,lines=fix(r,watch=True)
             check(f'state {text.strip()!r}: skipped',said.startswith('fix skipped ') and not lines and holds(r,b) and state(r)==text,(said,lines))
         r,b=root(); os.makedirs(r+'-state'); said,lines=fix(r,watch=True); check('a state file that cannot be read: skipped',said=='fix skipped the state file cannot be read' and not writes(lines) and holds(r,b),said)
         r,b=root(); said,lines=fix(r,watch=True,at=r+'/nowhere/state'); check('a state file that cannot be written: failed, nothing written',said=='fix failed' and not writes(lines) and not opened(lines,r) and holds(r,b),(said,lines))
-        r,b=root(); open(r+'-state','w').write('other Linux version of before\n'); check('another kernel is looked at again',fix(r)=='fix on' and holds(r,b,SMOOTH) and state(r) is None)
+        r,b=root(); open(r+'-state','w').write(f'other {VERSION}\n'); check('as 0.3.9 left it: another KidsUI looks again',fix(r)=='fix on' and holds(r,b,SMOOTH) and state(r) is None)
+        r,b=root(); open(r+'-state','w').write('other test Linux version of before\n'); check('another kernel is looked at again',fix(r)=='fix on' and holds(r,b,SMOOTH) and state(r) is None)
 
-        for what,env in (('the third write fails',{'STICK_FAIL':'3'}),('the first write fails',{'STICK_FAIL':'1'}),('a write does not stick',{'STICK_LOSE':'2'}),
+        for what,env in (('the second write fails',{'STICK_FAIL':'2'}),('the first write fails',{'STICK_FAIL':'1'}),('a write does not stick',{'STICK_LOSE':'2'}),
             ('something else changes afterwards',{'STICK_POKE':str(HEAP+0x28*3)})):
             r,b=root(); said,lines=fix(r,watch=True,env=env)
-            check(f'{what}: failed, the driver\'s own rest zones are back',said=='fix failed' and rests(r+'/dev/mem')==STOCK and writes(lines)[-4:]==[(a,4,v) for a,v in zip(RESTS,STOCK)] and state(r)=='failed\n',(said,state(r),lines))
+            check(f'{what}: failed, the driver\'s own rest zones are back',said=='fix failed' and rests(r+'/dev/mem')==STOCK and writes(lines)[-2:]==[(a,4,v) for a,v in zip(RESTS,STOCK)] and state(r)=='failed\n',(said,state(r),lines))
         r,b=root(); said,lines=fix(r,watch=True,env={'STICK_POKE':str(HEAP+4),'STICK_POKE_FIRST':'1'})
         check('the table changes before the first write: nothing written',said=='fix failed' and not writes(lines) and rests(r+'/dev/mem')==STOCK,(said,lines))
         r,b=root(); fix(r); said,lines=fix(r,'unfix',watch=True,env={'STICK_FAIL':'1+'})

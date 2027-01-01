@@ -110,17 +110,19 @@ index 192e686..1efe658 100755
  export BIOS_PATH="$SDCARD_PATH/Bios"
  export ROMS_PATH="$SDCARD_PATH/Roms"
  export SAVES_PATH="$SDCARD_PATH/Saves"
-@@ -50,6 +91,9 @@ mkdir -p "$LOGS_PATH"
+@@ -50,6 +91,11 @@ mkdir -p "$LOGS_PATH"
  mkdir -p "$HOOKS_PATH"
  mkdir -p "$SHARED_USERDATA_PATH/.minui"
  echo "launch: starting $(date)" > "$LAUNCH_LOG"
 +"$SYSTEM_PATH/bin/kidsui-bootlogo.sh" > "$LOGS_PATH/bootlogo.txt" 2>&1 &
 +# KidsUI: smooth stick, set at every start because switching off undoes it. Never waited for, see src/stick.c
-+"$SYSTEM_PATH/bin/kidsui-stick.elf" fix "$SHARED_USERDATA_PATH/kidsui-stick-fix" > "$LOGS_PATH/stickfix.txt" 2>&1 &
++STICKLOG="$LOGS_PATH/stickfix.txt" # the last run that looked is kept, a skipped one says nothing
++[ -f "$STICKLOG" ] && ! tail -n 1 "$STICKLOG" | grep -q "^fix skipped" && mv -f "$STICKLOG" "$LOGS_PATH/stickfix-before.txt"
++"$SYSTEM_PATH/bin/kidsui-stick.elf" fix "$SHARED_USERDATA_PATH/kidsui-stick-fix" > "$STICKLOG" 2>&1 &
  
  . "$SYSTEM_PATH/bin/h700-device.sh"
  h700_export_device
-@@ -90,13 +134,8 @@ else
+@@ -90,13 +136,8 @@ else
  fi
  
  # wifi handling
@@ -136,7 +138,7 @@ index 192e686..1efe658 100755
  
  #######################################
  
-@@ -130,9 +169,33 @@ parse_hook_cmd() {
+@@ -130,9 +171,33 @@ parse_hook_cmd() {
  
  #######################################
  
@@ -170,7 +172,7 @@ index 192e686..1efe658 100755
  EXEC_PATH="/tmp/nextui_exec"
  NEXT_PATH="/tmp/next"
  touch "$EXEC_PATH" && sync
-@@ -148,7 +211,12 @@ while [ -f "$EXEC_PATH" ]; do
+@@ -148,7 +213,12 @@ while [ -f "$EXEC_PATH" ]; do
  		CMD="$(cat "$NEXT_PATH")"
  		parse_hook_cmd "$CMD"
  		"$SYSTEM_PATH/bin/run_hooks.sh" pre-launch.d

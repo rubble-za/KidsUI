@@ -17,6 +17,7 @@
 #define KIDS_STICK_TIMEOUT 90000
 #define KIDS_SMOOTH_STATE SHARED_USERDATA_PATH "/kidsui-stick-fix" // also in launch.sh, see src/stick.c for what is in it
 #define KIDS_SMOOTH_LOG USERDATA_PATH "/logs/stickfix.txt"
+#define KIDS_SMOOTH_BEFORE USERDATA_PATH "/logs/stickfix-before.txt" // the run before it, launch.sh keeps it too
 
 static pid_t kids_helper = 0;
 
@@ -174,6 +175,18 @@ static void Kids_addToReport(const char* line) {
 	fclose(file);
 }
 
+// what smooth stick said, so that one file from Saves tells it all
+static void Kids_addLog(const char* title, const char* path) {
+	static char text[16384];
+	FILE* file = fopen(path, "r");
+	if (!file) return;
+	int at = snprintf(text, sizeof(text), "== %s ==\n", title);
+	at += fread(text+at, 1, sizeof(text)-1-at, file);
+	text[at] = '\0';
+	fclose(file);
+	Kids_addToReport(text);
+}
+
 // the whole check after the first screen. Returns the title and message to end with, NULL to leave without one
 static const char* Kids_stickSteps(SDL_Surface* screen, char* message, int max) {
 	FILE* file = fopen(KIDS_STICK_SAMPLES, "w");
@@ -214,6 +227,8 @@ static const char* Kids_stickSteps(SDL_Surface* screen, char* message, int max) 
 		if (ran<0) return NULL;
 		if (!ran || sscanf(said, "memory %15s", found)!=1) Kids_addToReport("Looking at the driver did not finish.");
 	}
+	Kids_addLog("Smooth stick, last run", KIDS_SMOOTH_LOG);
+	Kids_addLog("Smooth stick, the run before", KIDS_SMOOTH_BEFORE);
 	const char* first = !strcmp(found, "fixed") ? "Smooth stick is on." :
 		!strcmp(found, "found") ? (snaps ? "The cause is in the stick driver." : "The driver has its usual settings.") :
 		!strcmp(found, "other") ? "The driver looks different than expected." :
@@ -279,6 +294,9 @@ static int Kids_smoothRun(SDL_Surface* screen, char* command, char* last, int ma
 	static char said[16384];
 	char* argv[] = { "kidsui-stick.elf", command, KIDS_SMOOTH_STATE, NULL };
 	int ran = Kids_runHelper(screen, argv, "One moment", NULL, said, sizeof(said));
+	char before[32];
+	Kids_lastLine(KIDS_SMOOTH_LOG, before, sizeof(before));
+	if (strncmp(before, "fix skipped", 11)) rename(KIDS_SMOOTH_LOG, KIDS_SMOOTH_BEFORE); // a skipped run says nothing worth keeping
 	FILE* file = fopen(KIDS_SMOOTH_LOG, "w");
 	if (file) {
 		fputs(said, file);

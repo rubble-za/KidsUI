@@ -81,9 +81,10 @@ void Kids_stick(int p, int* x, int* y) {
 	double far = sqrt(v[0]*v[0]+v[1]*v[1]);
 	double scale;
 	if (on) {
-		// rests within 6% of the middle, full tilt from 96%. A middle of exactly 0 on both axes was probably measured
+		// rests within 8% of the middle, full tilt from 96%. The driver measures its middle again at every start,
+		// so the one saved here can be a little off. A middle of exactly 0 on both axes was probably measured
 		// while the driver still hid the middle, so the real one is not known as well: 10% then
-		double zone = !kids_raw.cal[p].mid && !kids_raw.cal[p+1].mid ? 0.10 : 0.06;
+		double zone = !kids_raw.cal[p].mid && !kids_raw.cal[p+1].mid ? 0.10 : 0.08;
 		scale = far>zone ? (far-zone)/(0.96-zone)/far : 0;
 	}
 	else {

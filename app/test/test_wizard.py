@@ -43,7 +43,7 @@ def files(n):
 def got(n,name):
     _,o=files(n); sh(f"rm -f x.bin; mcopy -n -i {CARDS}/card{n}.img@@{o} '::{name}' x.bin"); return open(T+'/x.bin','rb').read() if os.path.exists(T+'/x.bin') else b''
 import zipfile,glob
-z=zipfile.ZipFile(sorted(glob.glob(W+'/../release/KidsUI-*.zip'))[-1]); pk=lambda s: z.read([n for n in z.namelist() if n.endswith(s)][0])
+z=zipfile.ZipFile(max(glob.glob(W+'/../release/KidsUI-*.zip'),key=lambda p: [int(n) for n in p.split('-')[-2].split('.')])); pk=lambda s: z.read([n for n in z.namelist() if n.endswith(s)][0])
 
 def pick(slot,n,keep=False):
     do('check','mode1' if slot=='one' else 'mode2',ok=True)

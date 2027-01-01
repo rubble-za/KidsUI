@@ -7,7 +7,7 @@ for d in (SHOTS,TMP): os.makedirs(d,exist_ok=True)
 sh=lambda c,**k: subprocess.run(c,shell=True,capture_output=True,text=True,**k)
 def ok(c):
     r=sh(c); assert r.returncode==0,(c,r.stderr); return r.stdout
-PKG=sorted(p for p in glob.glob(T+'/../release/KidsUI-0.*.zip') if tuple(map(int,p.split('-')[-2].split('.')))>=(0,3,0))[-1]
+PKG=max(glob.glob(T+'/../release/KidsUI-0.*.zip'),key=lambda p: tuple(map(int,p.split('-')[-2].split('.')))) # by number, 0.3.10 comes after 0.3.9
 def pkg(suffix,z=PKG):
     z=zipfile.ZipFile(z); return z.read([n for n in z.namelist() if n.endswith(suffix)][0])
 OLD_LOGO=b'BM'+bytes(8)+struct.pack('<IIiiHHI',54,40,640,480,1,24,0)+bytes(20)+bytes([90,40,10])*(640*480) # what another system left there
