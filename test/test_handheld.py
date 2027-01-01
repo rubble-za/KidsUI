@@ -11,7 +11,7 @@ def px(n): return Image.open(f'{SHOTS}/{n}.png').tobytes()
 S='.userdata/shared/'; COMBO=('L1','R2','SELECT','X')
 # the adult menu (settings.elf) from the top, as an RG40XX V shows it, and its submenus. A tool gets its own name in TOOLS
 MAIN=['lock','mode','update','files','network','bluetooth','display','system','appearance','controls','code','ingame','tools','anbernic','about']
-SUB=dict(appearance=['colours'],controls=['test','stick'],code=['change','welcome'])
+SUB=dict(appearance=['colours'],controls=['test','stick','check'],code=['change','welcome'])
 def top(n): return Image.open(f'{SHOTS}/{n}.png').convert('RGB').crop((0,0,640,400)) # without the button hints
 def same_top(a,b): return max(m for _,m in ImageChops.difference(top(a),top(b)).getextrema())<80
 def tools(): # as the menu lists them
@@ -107,6 +107,63 @@ def anbernic():
     a,b=cards(); d=boot(a,b); unlock(d); row(d,'anbernic'); d.shot('an'); d.tap('A'); d.until(lambda: not d.on,40,'restart'); check('restarts for the Anbernic menu',d.ran('power')==['reboot']); d.close()
     d=Device(a,b); d.until(lambda: d.ran('stock-menu'),40,'stock'); check('opens it once',not b.has(S+'open-anbernic-once')); d.close()
     d=boot(a,b); check('and KidsUI is back after that',not d.ran('stock-menu')); d.close()
+def stickcheck(frozen=False):
+    "Stick check: its screens, the report on the games card and cancelling. frozen: an earlier attempt that froze, sleep, and a table that is found"
+    from test_stick import roll_xy
+    a,b=cards(); d=boot(a,b); unlock(d)
+    REP='Saves/KidsUI stick check.txt'; OLD='Saves/KidsUI stick check (stopped).txt'; MARK=S+'kidsui-stick-reading'
+    report=lambda: (b.get(REP) or b'').decode(errors='replace')
+    def forget(): b.has(REP) and os.unlink(b.p+'/'+REP)
+    def hold(n,step,sec=8): # stop the helper for a moment, to see the screen it runs under. It is quick, so this can miss
+        e=time.time()+sec
+        while time.time()<e:
+            p=d.procs().get('kidsui-stick.elf')
+            try: mine=p and step.encode() in open(f'/proc/{p}/cmdline','rb').read().split(b'\0')
+            except OSError: mine=False
+            if mine:
+                try: os.kill(p,signal.SIGSTOP); time.sleep(1.5); d.shot(n); os.kill(p,signal.SIGCONT)
+                except ProcessLookupError: pass
+                return
+            time.sleep(.01)
+    def roll(sec,shot=None): # a stick with a rest zone per axis
+        start=time.time()
+        while time.time()-start<sec:
+            x,y=roll_xy(time.time()-start,1800,period=2.5); d.axis(2,x); d.axis(3,y); time.sleep(.03)
+            if shot and time.time()-start>sec/2: d.shot(shot); shot=None
+        d.axis(2,0); d.axis(3,0)
+    def check_stick(shots=False):
+        forget(); d.tap('A',t=1) # START
+        if shots: d.shot('sc_rest')
+        time.sleep(3); roll(12,'sc_roll' if shots else None)
+        if shots: hold('sc_saving','report',25); hold('sc_looking','memory')
+        d.until(lambda: 'Finished.' in report() or 'was not looked at' in report(),120,'report'); time.sleep(3); d.settle()
+    if frozen: return stickfreeze(d,a,b,REP,OLD,MARK,report,forget,roll,check_stick)
+    row(d,'check'); d.settle(); d.shot('sc_ask'); check_stick(True); d.shot('sc_result'); text=report()
+    check('the report is in Saves, with the roll and the verdict',text.startswith('KidsUI stick check') and 'Verdict: the stick snaps' in text and re.search(r'^\d+ -?\d{4} 0$',text,re.M) and '-- the rest ends, rolling begins --' in text)
+    check('and the driver part ran to the end','== The driver in memory ==' in text and text.endswith('Finished.\n'))
+    check('no trace of the attempt is left, and it stays adult mode',not b.has(MARK) and d.tmp('kidsui-adult') and d.running('settings.elf'))
+    d.tap('A',t=1.5); d.shot('sc_menu'); check('OKAY goes back to the menu',not d.same('sc_result','sc_menu'))
+    forget(); d.tap('A',t=1.5); d.tap('A',t=1.5); d.tap('B',t=1.5); d.settle(); d.shot('sc_back_rest'); check('B while the stick rests: no report',not b.has(REP) and d.same('sc_menu','sc_back_rest'))
+    d.tap('A',t=1.5); d.tap('A',t=1); time.sleep(4); d.axis(2,3000); time.sleep(.5); d.tap('B',t=1.5); d.axis(2,0); time.sleep(3); d.settle(); d.shot('sc_back_roll'); check('B while rolling: no report',not b.has(REP) and d.same('sc_menu','sc_back_roll'))
+    d.tap('A',t=1.5); d.tap('A',t=1); d.until(lambda: 'was not looked at' in report(),60,'report'); time.sleep(2); d.settle(); d.shot('sc_noroll'); check('a stick that is not rolled: a report, without the driver part','not rolled far' in report() and 'The driver in memory' not in report())
+    time.sleep(42); d.shot('sc_awake'); check('the result stays: the minute until sleep starts with it, not with the last button',not d.asleep() and d.same('sc_noroll','sc_awake')); d.tap('A',t=1.5); d.close()
+def stickfreeze(d,a,b,REP,OLD,MARK,report,forget,roll,check_stick):
+    from test_stick import fake_proc
+    row(d,'check'); d.tap('B',t=1.5)
+    b.put('1\n',MARK); b.put('the report of that time\n',REP); old=b.get(REP); d.tap('A',t=1.5)
+    def after_freeze():
+        d.tap('A',t=1); time.sleep(3); roll(12); d.until(lambda: 'did not finish reading' in report(),90,'report'); time.sleep(3); d.settle()
+    after_freeze(); d.shot('sc_skipped')
+    check('after a check that froze, the driver is left alone','The driver in memory' not in report() and b.has(MARK))
+    check('and the report of that time is kept under another name',b.get(OLD)==old)
+    d.tap('A',t=1.5); d.tap('A',t=1.5); forget(); after_freeze(); check('also the next time, which keeps the first one',b.get(OLD)==old and 'The driver in memory' not in report() and b.has(MARK)); d.tap('A',t=1.5)
+    os.unlink(b.p+'/'+MARK); forget()
+    d.tap('A',t=1.5); d.tap('A',t=1); time.sleep(5); d.nap(); in_list(d); d.shot('sc_slept'); check('POWER while rolling leaves and locks, without a report',not d.tmp('kidsui-adult') and not b.has(REP))
+    d.close()
+    # with memory to find a table in: the handheld's own /proc files are covered with pretend ones
+    d=boot(a,b,proc=fake_proc(TMP+'/stickproc')); unlock(d); row(d,'check'); check_stick(True); d.shot('sc_found'); text=report()
+    check('the table in memory is found',text.count('Found at physical 0x60000000')==1 and 'rest zone 1782, as expected' in text and 'DIFFERENT' not in text and text.endswith('Finished.\n'))
+    check('and the screen says so',not d.same('sc_found','sc_skipped') and not b.has(MARK)); d.close()
 class Web:
     def __init__(s):
         s.dir=TMP+'/web'; shutil.rmtree(s.dir,ignore_errors=True); os.makedirs(s.dir); s.asked=[]
@@ -157,7 +214,7 @@ def layouts():
         unlock(d,'2468'); check('the parent\'s own code still works',d.tmp('kidsui-adult')); d.close(); d=boot(a,b); check('and it starts again',True); d.close()
     new=zipfile.ZipFile(io.BytesIO(pkg('TF2 card/MinUI.zip'))); version=new.read('.system/kidsui-version')
     check('NextUI\'s button test is not in the package',not any(n.startswith('Tools/h700/Input.pak') for n in new.namelist()))
-    for v in ('0.3.1','0.3.2','0.3.3','0.3.4','0.3.5','0.3.6'):
+    for v in ('0.3.1','0.3.2','0.3.3','0.3.4','0.3.5','0.3.6','0.3.7'):
         older=T+f'/../release/KidsUI-{v}-RG40XX.zip'
         if not os.path.exists(older) or os.path.realpath(older)==os.path.realpath(PKG): continue
         a,b=cards(); a.put(pkg('TF1 card/dmenu.bin',older),'dmenu.bin'); zipfile.ZipFile(io.BytesIO(pkg('TF2 card/MinUI.zip',older))).extractall(b.p); sh(f'chmod -R a+x {b.p}/.system {b.p}/Tools')
@@ -449,7 +506,7 @@ def keyboard():
     check('the Wi-Fi prompt opens again and the typed password reaches Wi-Fi',told()); time.sleep(8); d.close()
 import io
 from urllib.parse import quote
-parts=dict(install=install,welcome=welcome,colours=colours,adult=adult,controls=controls,anbernic=anbernic,updates=updates,layouts=layouts,wifi=wifi,lights=lights,files=files,sleep=sleep,discs=discs,keyboard=keyboard)
+parts=dict(install=install,welcome=welcome,colours=colours,adult=adult,controls=controls,anbernic=anbernic,updates=updates,layouts=layouts,wifi=wifi,lights=lights,stickcheck=stickcheck,stickfreeze=lambda: stickcheck(True),files=files,sleep=sleep,discs=discs,keyboard=keyboard)
 for n in sys.argv[1:] or parts:
     print('--',n,flush=True)
     try: parts[n]()

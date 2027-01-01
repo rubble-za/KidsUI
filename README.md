@@ -46,6 +46,10 @@ A PlayStation or other disc game shows once in the list, as its `.cue` file, or 
 
 A short press of A types the key. Holding A for half a second types the small character in its corner, or a capital letter. Shift is for one character, SELECT switches between small letters, capitals and more signs, and B deletes.
 
+### Stick check
+
+For a stick that snaps to straight directions. Choose **Controls**, then **Stick check** in the adult menu, keep your hands off the stick for three seconds, then roll it slowly round its edge for 20 seconds. It says whether the stick snaps and saves a report in Saves on the games card, which File transfer can fetch. The check only reads. It does not cure the snapping, it gathers what a cure needs.
+
 ### Charging light
 
 The stick lights are dark, pulse green while charging and are steady green when full. Plugged in while asleep, the screen stays off and only the light shows.

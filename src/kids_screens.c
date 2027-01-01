@@ -1,5 +1,5 @@
 // KidsUI: the screens shared by the game list and the adult menu (settings.elf): messages, the code screen,
-// the button test, stick calibration, colours, the welcome pages, updates and file transfer.
+// the button test, stick calibration, colours, the welcome pages, updates, file transfer and the stick check.
 #define _GNU_SOURCE // pipe2
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,6 +21,12 @@
 
 static int kids_slept = 0;
 static void Kids_afterSleep(void) { kids_slept = 1; }
+static void Kids_wasBusy(void) { // tells PWR_update() there was input just now, or it could go to sleep right away
+	PAD_reset();
+	pad.is_pressed = BTN_A;
+	PWR_update(NULL, NULL, NULL, Kids_afterSleep);
+	PAD_reset();
+}
 
 ///////////////////////////////
 // drawing
@@ -257,11 +263,7 @@ void Kids_buttonTest(SDL_Surface* screen) {
 		
 		if (held>=TEST_HOLD || now-last>=TEST_IDLE) break;
 	}
-	// PWR_update() was not running, so tell it there was input, or it would go to sleep right away
-	PAD_reset();
-	pad.is_pressed = BTN_A;
-	PWR_update(NULL, NULL, NULL, Kids_afterSleep);
-	PAD_reset();
+	Kids_wasBusy(); // PWR_update() was not running
 }
 
 ///////////////////////////////
@@ -374,3 +376,4 @@ void Kids_openAnbernic(SDL_Surface* screen) {
 #include "kids_welcome.c"
 #include "kids_update.c"
 #include "kids_files.c"
+#include "kids_stick.c"

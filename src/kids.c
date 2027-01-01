@@ -106,6 +106,21 @@ void Kids_directions(int* x, int* y) {
 	*y = on[1]*32767;
 }
 
+static struct { FILE* file; const char* phase; uint32_t start; } kids_rec;
+
+void Kids_record(FILE* file, const char* phase) {
+	uint32_t now = SDL_GetTicks();
+	if (!file) {
+		if (kids_rec.file) fprintf(kids_rec.file, "end %u 0 0\n", (unsigned)(now-kids_rec.start));
+		kids_rec.file = NULL;
+		return;
+	}
+	if (!kids_rec.file) kids_rec.start = now;
+	kids_rec.file = file;
+	kids_rec.phase = phase;
+	for (int i=0; i<KIDS_AXIS_COUNT; i++) fprintf(file, "%s %u %d %d\n", phase, (unsigned)(now-kids_rec.start), i, kids_raw.axis[i]);
+}
+
 int Kids_input(int type, int code, int value) {
 	if (type==KIDS_EV_KEY && code>=0 && code<KIDS_KEY_COUNT && value<2) {
 		if (value && !kids_raw.down[code]) {
@@ -118,6 +133,7 @@ int Kids_input(int type, int code, int value) {
 		int i = axisIndex(code);
 		if (i>=0) {
 			kids_raw.axis[i] = value;
+			if (kids_rec.file) fprintf(kids_rec.file, "%s %u %d %d\n", kids_rec.phase, (unsigned)(SDL_GetTicks()-kids_rec.start), i, value);
 		}
 	}
 	return value;

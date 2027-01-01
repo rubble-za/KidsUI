@@ -32,7 +32,7 @@ import atexit; atexit.register(lambda: xv and xv.kill())
 class Device:
     "one power-on. The next one is a new Device with the same cards"
     K=dict(UP=103,DOWN=108,LEFT=105,RIGHT=106,A=304,B=305,X=307,Y=306,START=311,SELECT=310,MENU=312,L1=308,R1=309,L2=314,R2=315,L3=313,PLUS=115,MINUS=114,POWER=116)
-    def __init__(s,tf1,tf2,battery=90,charging=False):
+    def __init__(s,tf1,tf2,battery=90,charging=False,proc={}):
         global xv
         for d in glob.glob('/proc/[0-9]*'): # an earlier run that broke off
             try: os.readlink(d+'/root')==R and os.kill(int(d[6:]),9)
@@ -55,7 +55,12 @@ class Device:
         os.makedirs(tf1.p+'-boot',exist_ok=True); boot=tf1.p+'-boot/bootlogo.bmp'
         if not tf1.has('nextui-h700.log'): open(boot,'wb').write(OLD_LOGO)
         s.cards=(tf1,tf2); second=f"mount --bind '{tf2.p}' cards/2; : > dev/mmcblk1p1;" if tf2 else ''
+        over='' # proc: name -> what the handheld finds in /proc/<name> instead, bytes or a file
+        for n,x in proc.items():
+            if isinstance(x,bytes): f=f'{TMP}/proc-{n}'; open(f,'wb').write(x); x=f
+            over+=f"mount --bind '{x}' proc/{n}; "
         inner=f'''mount --make-rprivate /; mount --bind {R} {R}; cd {R}; mount -t proc proc proc; [ -e proc/sysrq-trigger ] && mount --bind /dev/null proc/sysrq-trigger
+{over}
 mount --bind {port} dev/ttyS5; mkdir -p cards/2; mount --bind '{tf1.p}' mnt/mmc; mount --bind '{tf1.p}-boot' cards/boot; {second} exec setpriv --bounding-set -sys_boot,-sys_rawio,-sys_module,-sys_time chroot {R} /bin/sh -c 'export PATH=/usr/bin:/bin:/usr/sbin:/sbin; /bin/sh /mnt/mmc/dmenu.bin; echo $? > /run/ended; kill -9 -1' '''
         s.log=open(W+'/device.log','w'); s.p=subprocess.Popen(['unshare','--mount','--pid','--fork','--uts','--ipc','sh','-c',inner],stdout=s.log,stderr=s.log,env={'PATH':os.environ['PATH']})
     def _lights(s):

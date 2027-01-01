@@ -2,6 +2,7 @@
 #ifndef KIDS_H
 #define KIDS_H
 #include <stdint.h>
+#include <stdio.h>
 #include "sdl.h"
 
 #ifdef __cplusplus
@@ -41,6 +42,9 @@ int Kids_input(int type, int code, int value);	// every input event passes throu
 void Kids_stick(int p, int* x, int* y);	// calibrated position, p: 0 left stick, 2 right stick
 void Kids_directions(int* x, int* y);	// left stick as a D-pad: turns a position into -32767, 0 or 32767 per axis
 int Kids_saveStick(void);
+// for the stick check: from now on every movement of the stick is written to file, as "phase ms axis value".
+// It starts with where the axes are now. NULL ends the recording with an "end" line. The file is the caller's.
+void Kids_record(FILE* file, const char* phase);
 
 void Kids_blitLabel(SDL_Surface* dst);
 
@@ -56,6 +60,7 @@ void Kids_welcome(SDL_Surface* screen);
 int Kids_hasWelcome(void);
 void Kids_update(SDL_Surface* screen);
 void Kids_files(SDL_Surface* screen);
+void Kids_stickCheck(SDL_Surface* screen);
 
 #ifdef __cplusplus
 }

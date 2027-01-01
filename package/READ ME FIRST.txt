@@ -88,6 +88,23 @@ nothing else. The connection isn't encrypted, so use it at home only, not on a
 public or shared Wi-Fi.
 
 
+STICK CHECK
+For a stick that snaps to straight up, down, left and right. The check only
+reads and changes nothing. It gathers what is needed to look for a cure.
+1. Open adult mode (see below), "Controls", "Stick check", and press START.
+2. Keep your hands off the stick for a few seconds.
+3. Then roll it slowly round its edge, again and again, for 20 seconds. B stops
+   the check, nothing is saved.
+4. It saves a report and looks at the part of the system that reads the stick.
+   If that stays on the screen for more than two minutes, hold POWER until the
+   handheld switches off. The report is already saved. Later checks then leave
+   that part out.
+The screen then says whether the stick snaps. The report is the file
+"KidsUI stick check.txt" in Saves on the games card. File transfer can fetch it,
+to pass it on. It holds facts about the handheld and the stick, and no games,
+names or passwords.
+
+
 COLOURS
 MENU on the game list opens the colour picker. Kids can use it too.
 
@@ -113,7 +130,8 @@ A opens or changes, B goes back.
 - Network and Bluetooth: Wi-Fi setup is under Network.
 - Display, System, Appearance: brightness, volume, sleep, time, colours, font.
 - Controls: the button test (press everything once, hold any button for 3
-  seconds to leave) and stick calibration, for a new or drifting stick.
+  seconds to leave), stick calibration, for a new or drifting stick, and the
+  stick check, see above.
 - Code and welcome: change the code if the kid knows about 1337, or show the
   welcome pages again.
 - In-Game: messages shown during a game.
