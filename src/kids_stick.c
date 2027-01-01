@@ -1,6 +1,7 @@
-// KidsUI stick check: the screen. Included by kids_screens.c.
-// It records the stick while it is left alone and rolled round, then runs kidsui-stick.elf (src/stick.c), which writes
-// one report to the games card. Nothing on the handheld is changed.
+// KidsUI stick check and smooth stick: the screens. Included by kids_screens.c.
+// The check records the stick while it is left alone and rolled round, then runs kidsui-stick.elf (src/stick.c), which
+// writes one report to the games card and changes nothing. Smooth stick runs the same program to switch the driver's
+// rest zones per axis off or back on, in memory only.
 #include <signal.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -14,6 +15,8 @@
 #define KIDS_STICK_REST 3000
 #define KIDS_STICK_ROLL 20000
 #define KIDS_STICK_TIMEOUT 90000
+#define KIDS_SMOOTH_STATE SHARED_USERDATA_PATH "/kidsui-stick-fix" // also in launch.sh, see src/stick.c for what is in it
+#define KIDS_SMOOTH_LOG USERDATA_PATH "/logs/stickfix.txt"
 
 static pid_t kids_helper = 0;
 
@@ -211,7 +214,8 @@ static const char* Kids_stickSteps(SDL_Surface* screen, char* message, int max) 
 		if (ran<0) return NULL;
 		if (!ran || sscanf(said, "memory %15s", found)!=1) Kids_addToReport("Looking at the driver did not finish.");
 	}
-	const char* first = !strcmp(found, "found") ? (snaps ? "The cause is in the stick driver." : "The driver has its usual settings.") :
+	const char* first = !strcmp(found, "fixed") ? "Smooth stick is on." :
+		!strcmp(found, "found") ? (snaps ? "The cause is in the stick driver." : "The driver has its usual settings.") :
 		!strcmp(found, "other") ? "The driver looks different than expected." :
 		!strcmp(found, "missing") ? "The driver's settings were not found." : "The driver could not be read.";
 	snprintf(message, max, "%s\nThe report is in Saves on the games card,\nFile transfer can fetch it.", first);
@@ -227,6 +231,90 @@ void Kids_stickCheck(SDL_Surface* screen) {
 	if (title) {
 		Kids_wasBusy(); // only buttons count as input, and the last one was before the rolling
 		Kids_ask(screen, title, message, NULL);
+	}
+	PAD_reset();
+}
+
+///////////////////////////////
+// smooth stick
+
+enum { KIDS_SMOOTH_ON, KIDS_SMOOTH_OFF, KIDS_SMOOTH_FAILED, KIDS_SMOOTH_OTHER };
+
+static void Kids_firstLine(const char* path, char* line, int max) { // "" when there is none
+	line[0] = '\0';
+	FILE* file = fopen(path, "r");
+	if (!file) return;
+	if (!fgets(line, max, file)) line[0] = '\0';
+	line[strcspn(line, "\r\n")] = '\0';
+	fclose(file);
+}
+static void Kids_lastLine(const char* path, char* line, int max) {
+	char next[256];
+	line[0] = '\0';
+	FILE* file = fopen(path, "r");
+	if (!file) return;
+	while (fgets(next, sizeof(next), file)) {
+		next[strcspn(next, "\r\n")] = '\0';
+		if (next[0]) snprintf(line, max, "%s", next);
+	}
+	fclose(file);
+}
+
+// the state file says why it is left alone. Without one the log tells how the last run went
+static int Kids_smoothState(void) {
+	char line[256];
+	if (exists(KIDS_SMOOTH_STATE)) {
+		Kids_firstLine(KIDS_SMOOTH_STATE, line, sizeof(line));
+		if (!strcmp(line, "off")) return KIDS_SMOOTH_OFF;
+		return strncmp(line, "other ", 6) ? KIDS_SMOOTH_FAILED : KIDS_SMOOTH_OTHER;
+	}
+	Kids_lastLine(KIDS_SMOOTH_LOG, line, sizeof(line));
+	if (!strcmp(line, "fix on")) return KIDS_SMOOTH_ON;
+	if (!strcmp(line, "fix other")) return KIDS_SMOOTH_OTHER;
+	return strcmp(line, "fix failed") ? KIDS_SMOOTH_OFF : KIDS_SMOOTH_FAILED;
+}
+
+// runs fix or unfix and keeps all it said in the log. Returns 0 when sleep or the lock ended it
+static int Kids_smoothRun(SDL_Surface* screen, char* command, char* last, int max) {
+	static char said[16384];
+	char* argv[] = { "kidsui-stick.elf", command, KIDS_SMOOTH_STATE, NULL };
+	int ran = Kids_runHelper(screen, argv, "One moment", NULL, said, sizeof(said));
+	FILE* file = fopen(KIDS_SMOOTH_LOG, "w");
+	if (file) {
+		fputs(said, file);
+		fclose(file);
+	}
+	sync();
+	if (ran<0) return 0;
+	int len = strlen(said);
+	while (len>0 && said[len-1]=='\n') said[--len] = '\0';
+	char* at = strrchr(said, '\n');
+	snprintf(last, max, "%s", ran ? (at ? at+1 : said) : "");
+	Kids_wasBusy(); // it can take a while, and sleep counts from the last button
+	return 1;
+}
+
+void Kids_smoothStick(SDL_Surface* screen) {
+	char last[32];
+	int state = Kids_smoothState();
+	const char* other = "The stick driver is not the one\nKidsUI knows. Nothing was changed.";
+	if (state==KIDS_SMOOTH_ON) {
+		if (Kids_ask(screen, "Smooth stick is on", "The stick moves freely in every direction.\nIt is set again at every start.", "TURN OFF") &&
+			Kids_smoothRun(screen, "unfix", last, sizeof(last))) {
+			if (!strcmp(last, "fix off")) Kids_ask(screen, "Smooth stick is off", "The stick works as Anbernic made it.", NULL);
+			else Kids_ask(screen, "That did not work", "Switch the handheld off and on.\nThat puts the stick back.", NULL);
+		}
+	}
+	else if (Kids_ask(screen, state==KIDS_SMOOTH_OTHER ? "Not for this handheld" : "Smooth stick is off",
+		state==KIDS_SMOOTH_OTHER ? other : state==KIDS_SMOOTH_FAILED ? "It did not work last time,\nso it is left alone." : "The stick snaps to straight lines.",
+		state==KIDS_SMOOTH_OFF ? "TURN ON" : "TRY AGAIN")) {
+		unlink(KIDS_SMOOTH_STATE);
+		sync();
+		if (Kids_smoothRun(screen, "fix", last, sizeof(last))) {
+			if (!strcmp(last, "fix on")) Kids_ask(screen, "Smooth stick is on", "Check the middle now with\nStick calibration.", NULL);
+			else if (!strcmp(last, "fix other")) Kids_ask(screen, "Not for this handheld", other, NULL);
+			else Kids_ask(screen, "Smooth stick is off", "It did not work,\nso it is left alone.", NULL);
+		}
 	}
 	PAD_reset();
 }

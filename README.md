@@ -12,7 +12,7 @@ KidsUI is used and tested on a real RG40XX V. What changed in each version is on
 
 - **RG40XX H:** uses the same files, but nobody has reported trying it yet.
 - **Other Anbernic models:** not supported yet.
-- **Known problem:** the stick tends to snap to straight up, down, left and right.
+- **Known problem:** the stick's driver makes it snap to straight directions. Smooth stick, on by itself, is meant to stop that and hasn't been confirmed on a real handheld yet.
 
 ## For kids
 
@@ -46,9 +46,13 @@ A PlayStation or other disc game shows once in the list, as its `.cue` file, or 
 
 A short press of A types the key. Holding A for half a second types the small character in its corner, or a capital letter. Shift is for one character, SELECT switches between small letters, capitals and more signs, and B deletes.
 
+### Smooth stick
+
+The driver that reads the stick ignores small movements for each direction on its own, which makes the stick snap to straight up, down, left and right. Smooth stick takes that away at every start and KidsUI uses a round rest zone instead. It changes a few numbers in memory only, so switching off undoes it, and it leaves a driver it does not recognise alone. **Controls**, then **Smooth stick** in the adult menu switches it off or on. Calibrate the stick afterwards, also if it drifts.
+
 ### Stick check
 
-For a stick that snaps to straight directions. Choose **Controls**, then **Stick check** in the adult menu, keep your hands off the stick for three seconds, then roll it slowly round its edge for 20 seconds. It says whether the stick snaps and saves a report in Saves on the games card, which File transfer can fetch. The check only reads. It does not cure the snapping, it gathers what a cure needs.
+For a stick that still snaps to straight directions. Choose **Controls**, then **Stick check** in the adult menu, keep your hands off the stick for three seconds, then roll it slowly round its edge for 20 seconds. It says whether the stick snaps and saves a report in Saves on the games card, which File transfer can fetch. The check only reads. It shows what the stick and its driver do.
 
 ### Charging light
 

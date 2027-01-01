@@ -65,20 +65,32 @@ void Kids_openInput(int* fds, int count) {
 
 // Turns what the stick reports into -4096 to 4096. p is 0 for the left stick, 2 for the right.
 // The rest zone is a circle around the middle. One per axis would flatten every direction close to straight up, down,
-// left or right, which feels as if the stick snaps to them.
+// left or right, which feels as if the stick snaps to them. Smooth stick takes the driver's own zone per axis away, so
+// the round one here is also needed before any calibration.
 void Kids_stick(int p, int* x, int* y) {
 	int raw[2] = {kids_raw.axis[p], kids_raw.axis[p+1]};
 	*x = raw[0];
 	*y = raw[1];
-	if (!kids_raw.cal[p].on || !kids_raw.cal[p+1].on) return;
+	int on = kids_raw.cal[p].on && kids_raw.cal[p+1].on;
 	double v[2];
 	for (int i=0; i<2; i++) {
 		Kids_Axis* c = &kids_raw.cal[p+i];
-		int span = raw[i]>=c->mid ? c->hi-c->mid : c->mid-c->lo;
-		v[i] = span>0 ? (double)(raw[i]-c->mid)/span : 0;
+		int span = !on ? KIDS_AXIS_MAX : raw[i]>=c->mid ? c->hi-c->mid : c->mid-c->lo;
+		v[i] = span>0 ? (double)(raw[i]-(on ? c->mid : 0))/span : 0;
 	}
 	double far = sqrt(v[0]*v[0]+v[1]*v[1]);
-	double scale = far>0.06 ? (far-0.06)/(0.96-0.06)/far : 0; // rests within 6% of the middle, full tilt from 96%
+	double scale;
+	if (on) {
+		// rests within 6% of the middle, full tilt from 96%. A middle of exactly 0 on both axes was probably measured
+		// while the driver still hid the middle, so the real one is not known as well: 10% then
+		double zone = !kids_raw.cal[p].mid && !kids_raw.cal[p+1].mid ? 0.10 : 0.06;
+		scale = far>zone ? (far-zone)/(0.96-zone)/far : 0;
+	}
+	else {
+		// no calibration: rests within 8%, then catches up without a jump, so that from half way on it is as reported
+		if (far>=0.5) return;
+		scale = far>0.08 ? (far-0.08)*0.5/(0.5-0.08)/far : 0;
+	}
 	for (int i=0; i<2; i++) {
 		double a = v[i]*scale*KIDS_AXIS_MAX;
 		int n = (int)(a<0 ? a-0.5 : a+0.5);

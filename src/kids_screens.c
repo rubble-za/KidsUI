@@ -1,5 +1,5 @@
 // KidsUI: the screens shared by the game list and the adult menu (settings.elf): messages, the code screen,
-// the button test, stick calibration, colours, the welcome pages, updates, file transfer and the stick check.
+// the button test, stick calibration, colours, the welcome pages, updates, file transfer, the stick check and smooth stick.
 #define _GNU_SOURCE // pipe2
 #include <stdio.h>
 #include <stdlib.h>

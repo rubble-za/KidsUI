@@ -1,8 +1,13 @@
-// KidsUI stick check: writes down why the stick might snap. See kids_stick.c.
+// KidsUI stick check and smooth stick. See kids_stick.c.
 // usage: kidsui-stick.elf report <samples file> <report file> [root]
 //        kidsui-stick.elf memory <report file> [root]
-// Only reads: nothing but the report is ever opened for writing. root goes in front of every /proc, /sys and /dev path,
-// for the tests. One line on stdout says how it went.
+//        kidsui-stick.elf fix <state file> [root]
+//        kidsui-stick.elf unfix <state file> [root]
+// report and memory only read: nothing but the report is opened for writing.
+// fix takes the rest zone per axis out of the joystick driver, which is what makes the stick snap to straight directions.
+// unfix puts it back. Only these two open /dev/mem for writing, and only once the driver's table matched in every value.
+// What they change is in memory only, so switching off undoes it. root goes in front of every /proc, /sys and /dev path,
+// for the tests. report and memory say how it went in one line on stdout, fix and unfix end their log with it.
 #define _GNU_SOURCE
 #include <ctype.h>
 #include <dirent.h>
@@ -623,7 +628,9 @@ static int pattern(const uint8_t* b, int* o, int* s) { // b: 0xC0 bytes
 typedef struct Match { uint64_t phys; uint32_t loc; int o, s, table, expected; uint8_t b[0xC0]; } Match;
 static Match matches[8];
 static int nmatch;
-static const int32_t want_rest[4] = {0x6f6,0x700,0x6f0,0x700}, want_1c[4] = {300,500,300,400}, want_channel[4] = {5,4,3,2};
+// the driver of the RG40XX V, as read on one: its rest zone per axis, and what the other fields hold
+static const int32_t want_rest[4] = {1782,1792,1688,1712}, no_rest[4] = {1,1,1,1}, want_channel[4] = {5,4,3,2};
+#define WANT_TUNING 300 // three fields
 
 static int records(const Match* m) { // how many can be read by name
 	if (m->o!=8 || m->s!=0x28) return 0;
@@ -631,16 +638,40 @@ static int records(const Match* m) { // how many can be read by name
 	while (n<4 && is_range(m->b+n*0x28+8)) n++;
 	return n;
 }
+// 1: everything as expected, 2: as KidsUI left it, every rest zone 1, 0: neither
 static int as_expected(const Match* m) {
-	int n = records(m);
+	int n = records(m), stock = 1, ones = 1;
 	for (int r=0; r<n; r++) {
 		const uint8_t* p = m->b+r*0x28;
-		if (i32at(p+4)!=want_channel[r] || i32at(p+0x10)!=want_rest[r] || i32at(p+0x14)!=2 || p[0x18]!=1 ||
-			i32at(p+0x1c)!=want_1c[r] || i32at(p+0x20)!=450 || i32at(p+0x24)!=450) return 0;
+		if (i32at(p+4)!=want_channel[r] || i32at(p+0x14)!=2 || p[0x18]!=1 || i32at(p+0x1c)!=WANT_TUNING ||
+			i32at(p+0x20)!=WANT_TUNING || i32at(p+0x24)!=WANT_TUNING) return 0;
+		stock &= i32at(p+0x10)==want_rest[r];
+		ones &= i32at(p+0x10)==no_rest[r];
 	}
-	return n>=2;
+	return n<2 ? 0 : stock ? 1 : ones ? 2 : 0;
+}
+
+// What fix and unfix may write to is stricter: exactly four records with every field right, each rest zone the driver's
+// own or 1, the count of axes in front of the pointer, and no second table like it
+static const uint8_t* looked; // the kernel's data
+static uint64_t ours;
+static uint8_t ours_b[0xA0];
+static int nours;
+static int is_ours(const uint8_t* b) { // b: 0xC0 bytes
+	for (int r=0; r<4; r++) {
+		const uint8_t* p = b+r*0x28;
+		int32_t rest = i32at(p+0x10);
+		if (i32at(p) || i32at(p+4)!=want_channel[r] || !is_range(p+8) || (rest!=want_rest[r] && rest!=no_rest[r]) ||
+			i32at(p+0x14)!=2 || p[0x18]!=1 || i32at(p+0x1c)!=WANT_TUNING || i32at(p+0x20)!=WANT_TUNING ||
+			i32at(p+0x24)!=WANT_TUNING) return 0;
+	}
+	return !is_range(b+4*0x28+8);
 }
 static void keep(uint64_t phys, uint32_t loc, int o, int s, int table, const uint8_t* b) {
+	if (!table && o==8 && s==0x28 && loc>=12 && u32at(looked+loc-12)==4 && is_ours(b) && (!nours || phys!=ours)) {
+		if (!nours) { ours = phys; memcpy(ours_b, b, sizeof(ours_b)); }
+		if (nours<2) nours++;
+	}
 	Match m = {phys, loc, o, s, table, 0, {0}};
 	memcpy(m.b, b, 0xC0);
 	m.expected = as_expected(&m);
@@ -720,29 +751,52 @@ static void show(const Match* m, const uint8_t* data) {
 		const uint8_t* p = m->b+r*0x28;
 		const struct { const char* name; int at; int32_t want; int byte; } fields[] = {
 			{"channel",0x04,want_channel[r],0}, {"highest",0x08,4096,0}, {"lowest",0x0c,-4096,0}, {"rest zone",0x10,want_rest[r],0},
-			{"scale",0x14,2,0}, {"flag",0x18,1,1}, {"tuning 1",0x1c,want_1c[r],0}, {"tuning 2",0x20,450,0}, {"tuning 3",0x24,450,0}};
+			{"scale",0x14,2,0}, {"flag",0x18,1,1}, {"tuning 1",0x1c,WANT_TUNING,0}, {"tuning 2",0x20,WANT_TUNING,0},
+			{"tuning 3",0x24,WANT_TUNING,0}};
 		say("Axis %d:", r);
 		for (int f=0; f<9; f++) {
 			int32_t got = fields[f].byte ? p[fields[f].at] : i32at(p+fields[f].at);
-			if (got==fields[f].want) say("  %s %d, as expected", fields[f].name, got);
+			if (fields[f].at==0x10 && m->expected==2) say("  %s %d, changed by KidsUI", fields[f].name, got);
+			else if (got==fields[f].want) say("  %s %d, as expected", fields[f].name, got);
 			else say("  %s %d, DIFFERENT, expected %d", fields[f].name, got, fields[f].want);
 		}
 	}
 }
 
-static const char* look(void) {
-	if (!memory_ranges()) return "unreadable";
+// works out what may be read and makes room for the kernel's data. NULL when there is nothing to look at
+static uint8_t* prepare(void) {
+	if (!memory_ranges()) return NULL;
 	if (!nram || !kdata.len || kdata.len>(64<<20)) {
 		say("/proc/iomem does not say where the kernel's data is, so no memory is read.");
-		return "unreadable";
+		return NULL;
 	}
 	device_tree();
 	say("Never read:");
 	for (int i=0; i<nno; i++) say("  0x%llx - 0x%llx", (unsigned long long)no[i].start, (unsigned long long)(no[i].start+no[i].len-1));
 	if (!nno) say("  nothing is reserved");
-	if (!nram) return "unreadable";
+	if (!nram) return NULL;
 	uint8_t* data = malloc(kdata.len);
-	if (!data) { say("Not enough free memory to go on."); return "unreadable"; }
+	if (!data) say("Not enough free memory to go on.");
+	return data;
+}
+static void find_tables(Src* src, const uint8_t* data) {
+	looked = data;
+	say("Looking in the kernel's data for a table ...");
+	save();
+	search_data(data);
+	for (int d=0; d<(src->kcore ? 1 : 3); d++) {
+		if (!src->kcore) src->delta = known_delta(d);
+		say("Following pointers, with memory taken to start at 0x%llx ...", (unsigned long long)src->delta);
+		save();
+		int before = nmatch;
+		search_pointers(src, data);
+		if (nmatch>before) break;
+	}
+}
+
+static const char* look(void) {
+	uint8_t* data = prepare();
+	if (!data) return "unreadable";
 
 	static Src src;
 	say("Reading the kernel's data through /proc/kcore ...");
@@ -766,20 +820,10 @@ static const char* look(void) {
 		return "unreadable";
 	}
 
-	say("Looking in the kernel's data for a table ...");
-	save();
-	search_data(data);
-	for (int d=0; d<(src.kcore ? 1 : 3); d++) {
-		if (!src.kcore) src.delta = known_delta(d);
-		say("Following pointers, with memory taken to start at 0x%llx ...", (unsigned long long)src.delta);
-		save();
-		int before = nmatch;
-		search_pointers(&src, data);
-		if (nmatch>before) break;
-	}
+	find_tables(&src, data);
 
-	int expected = 0;
-	for (int i=0; i<nmatch; i++) { show(&matches[i], data); expected |= matches[i].expected; }
+	int expected = 0, fixed = 0;
+	for (int i=0; i<nmatch; i++) { show(&matches[i], data); expected |= matches[i].expected==1; fixed |= matches[i].expected==2; }
 	if (nmatch) {
 		say("\nReading each once more ...");
 		save();
@@ -803,7 +847,153 @@ static const char* look(void) {
 	else say("No table was found.");
 	close(src.fd);
 	free(data);
-	return expected ? "found" : nmatch ? "other" : "missing";
+	return expected ? "found" : fixed ? "fixed" : nmatch ? "other" : "missing";
+}
+
+///////////////////////////////
+// fix and unfix: the rest zones of the driver's table. The log is on stdout
+
+static int write_fd = -1;
+static uint64_t may_write[4]; // the four rest zones of the table that matched
+
+// the only thing that writes to memory
+static int wr32(const Src* s, uint64_t phys, int32_t value) {
+	int i = 0;
+	while (i<4 && may_write[i]!=phys) i++;
+	if (i==4 || (phys&3) || !allowed(phys, 4)) return 0;
+	if (pwrite(write_fd, &value, 4, (off_t)phys)!=4) return 0;
+	int32_t back = 0;
+	return rd(s, phys, &back, 4, 4) && back==value;
+}
+static int write_rests(const Src* s, const int32_t* to) { // all four are tried
+	int ok = 1;
+	for (int r=0; r<4; r++) if (!wr32(s, may_write[r], to[r])) ok = 0;
+	return ok;
+}
+static int rests_are(const int32_t* to) { // as they were when the table was found
+	for (int r=0; r<4; r++) if (i32at(ours_b+r*0x28+0x10)!=to[r]) return 0;
+	return 1;
+}
+
+// 1 when the rest zones are now to[] and nothing else changed. When it goes wrong the driver's own are put back
+static int change(const Src* s, const int32_t* to) {
+	char p[PATHLEN];
+	write_fd = full(p, "/dev/mem") ? open(p, O_WRONLY|O_CLOEXEC) : -1;
+	if (write_fd<0) { say("/dev/mem cannot be written: %s", strerror(errno)); return 0; }
+	uint8_t now[0xA0], after[0xA0];
+	int ok = 0;
+	if (!rd(s, ours, now, sizeof(now), 8) || memcmp(now, ours_b, sizeof(now))) say("The table changed, so nothing is written.");
+	else {
+		for (int r=0; r<4; r++) {
+			may_write[r] = ours + r*0x28 + 0x10;
+			memcpy(now+r*0x28+0x10, &to[r], 4); // what it has to look like afterwards
+		}
+		ok = write_rests(s, to);
+		if (ok) {
+			usleep(200000); // the driver reads the stick every 20 ms
+			ok = rd(s, ours, after, sizeof(after), 8) && !memcmp(after, now, sizeof(after));
+		}
+		if (!ok) {
+			say("That did not work, so the driver's own rest zones are put back.");
+			if (write_rests(s, want_rest)) ok = to==want_rest;
+		}
+	}
+	close(write_fd);
+	write_fd = -1;
+	return ok;
+}
+
+// 1 when exactly one table in memory is this driver's. Only /dev/mem, the same that is written
+static int find(Src* s) {
+	uint8_t* data = prepare();
+	if (!data) return 0;
+	s->kcore = 0;
+	s->fd = open_ro("/dev/mem");
+	if (s->fd<0) say("/dev/mem: %s", strerror(errno));
+	else if (read_data(s, data)) find_tables(s, data);
+	free(data);
+	looked = NULL;
+	for (int i=0; i<nmatch; i++) say("A table at physical 0x%llx%s", (unsigned long long)matches[i].phys, matches[i].table ? ", static" : "");
+	say("Tables of this driver: %s.", !nours ? "none" : nours==1 ? "one" : "more than one");
+	return nours==1;
+}
+
+static void sync_folder(const char* path) { // the folder the file is in
+	char folder[PATHLEN];
+	const char* slash = strrchr(path, '/');
+	int fd = fmt(folder, sizeof(folder), "%.*s", slash ? (int)(slash-path+1) : 1, slash ? path : ".") ?
+		open(folder, O_RDONLY|O_DIRECTORY|O_CLOEXEC) : -1;
+	if (fd<0 || fsync(fd)) sync(); // not every kind of card format can do a folder by itself
+	if (fd>=0) close(fd);
+}
+static int write_state(const char* path, const char* text) { // 1 when it is on the card
+	int fd = open(path, O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0644);
+	if (fd<0) return 0;
+	size_t n = strlen(text);
+	int ok = write(fd, text, n)==(ssize_t)n && write(fd, "\n", 1)==1;
+	if (fsync(fd)) ok = 0;
+	if (close(fd)) ok = 0;
+	if (ok) sync_folder(path);
+	return ok;
+}
+static int read_state(const char* path, char* line, int max) { // 1: read, 0: there is none, -1: cannot tell
+	int fd = open(path, O_RDONLY|O_NONBLOCK|O_CLOEXEC);
+	if (fd<0) return errno==ENOENT ? 0 : -1;
+	ssize_t n = read(fd, line, max-1);
+	close(fd);
+	if (n<0) return -1;
+	line[n] = '\0';
+	chomp(line);
+	return 1;
+}
+static void kernel(char* to, int max) { // the first line of /proc/version
+	int n = slurp("/proc/version", to, max-1);
+	to[n<0 ? 0 : n] = '\0';
+	chomp(to);
+}
+
+// state: one line that says why the next start should leave the stick alone. No file: go ahead
+static const char* fix(const char* state) {
+	char line[600], version[512];
+	kernel(version, sizeof(version));
+	int got = read_state(state, line, sizeof(line));
+	if (got) {
+		const char* why = got<0 ? "the state file cannot be read" :
+			!strcmp(line, "trying") ? "an earlier attempt did not finish" :
+			!strcmp(line, "off") ? "switched off" :
+			!strcmp(line, "failed") ? "it did not work before" :
+			strncmp(line, "other ", 6) ? "the state file says something unknown" :
+			!strcmp(line+6, version) ? "not this driver" : NULL; // another kernel is worth a new look
+		if (why) { say("fix skipped %s", why); return NULL; }
+	}
+	// there until the end: a handheld that freezes on the way is not tried again
+	if (!write_state(state, "trying")) {
+		say("The state file cannot be written, so nothing is changed.");
+		return "fix failed";
+	}
+	save();
+	static Src src;
+	const char* result = !find(&src) ? "fix other" : rests_are(no_rest) || change(&src, no_rest) ? "fix on" : "fix failed";
+	if (!strcmp(result, "fix on")) {
+		if (unlink(state)) say("The state file could not be removed.");
+		sync_folder(state);
+	}
+	else {
+		if (!strcmp(result, "fix other")) snprintf(line, sizeof(line), "other %s", version);
+		else snprintf(line, sizeof(line), "failed");
+		if (!write_state(state, line)) say("The state file could not be written.");
+	}
+	return result;
+}
+static const char* unfix(const char* state) {
+	static Src src;
+	int ok = 1;
+	if (find(&src) && !rests_are(want_rest)) ok = change(&src, want_rest);
+	if (!write_state(state, "off")) {
+		say("The state file could not be written.");
+		ok = 0;
+	}
+	return ok ? "fix off" : "fix failed";
 }
 
 ///////////////////////////////
@@ -852,6 +1042,13 @@ int main(int argc, char** argv) {
 		printf("memory %s\n", result);
 		return finish();
 	}
-	fprintf(stderr, "usage: %s report <samples> <report> [root] | memory <report> [root]\n", argv[0]);
+	if (argc>=3 && argc<=4 && (!strcmp(argv[1], "fix") || !strcmp(argv[1], "unfix"))) {
+		if (argc==4) root = argv[3];
+		out = stdout;
+		const char* result = !strcmp(argv[1], "fix") ? fix(argv[2]) : unfix(argv[2]);
+		if (result) say("%s", result);
+		return fflush(out) ? 1 : 0;
+	}
+	fprintf(stderr, "usage: %s report <samples> <report> [root] | memory <report> [root] | fix|unfix <state file> [root]\n", argv[0]);
 	return 2;
 }

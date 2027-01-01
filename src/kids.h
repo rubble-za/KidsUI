@@ -61,6 +61,7 @@ int Kids_hasWelcome(void);
 void Kids_update(SDL_Surface* screen);
 void Kids_files(SDL_Surface* screen);
 void Kids_stickCheck(SDL_Surface* screen);
+void Kids_smoothStick(SDL_Surface* screen);
 
 #ifdef __cplusplus
 }

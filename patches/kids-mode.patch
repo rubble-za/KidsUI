@@ -110,15 +110,17 @@ index 192e686..1efe658 100755
  export BIOS_PATH="$SDCARD_PATH/Bios"
  export ROMS_PATH="$SDCARD_PATH/Roms"
  export SAVES_PATH="$SDCARD_PATH/Saves"
-@@ -50,6 +91,7 @@ mkdir -p "$LOGS_PATH"
+@@ -50,6 +91,9 @@ mkdir -p "$LOGS_PATH"
  mkdir -p "$HOOKS_PATH"
  mkdir -p "$SHARED_USERDATA_PATH/.minui"
  echo "launch: starting $(date)" > "$LAUNCH_LOG"
 +"$SYSTEM_PATH/bin/kidsui-bootlogo.sh" > "$LOGS_PATH/bootlogo.txt" 2>&1 &
++# KidsUI: smooth stick, set at every start because switching off undoes it. Never waited for, see src/stick.c
++"$SYSTEM_PATH/bin/kidsui-stick.elf" fix "$SHARED_USERDATA_PATH/kidsui-stick-fix" > "$LOGS_PATH/stickfix.txt" 2>&1 &
  
  . "$SYSTEM_PATH/bin/h700-device.sh"
  h700_export_device
-@@ -90,13 +132,8 @@ else
+@@ -90,13 +134,8 @@ else
  fi
  
  # wifi handling
@@ -134,7 +136,7 @@ index 192e686..1efe658 100755
  
  #######################################
  
-@@ -130,9 +167,33 @@ parse_hook_cmd() {
+@@ -130,9 +169,33 @@ parse_hook_cmd() {
  
  #######################################
  
@@ -168,7 +170,7 @@ index 192e686..1efe658 100755
  EXEC_PATH="/tmp/nextui_exec"
  NEXT_PATH="/tmp/next"
  touch "$EXEC_PATH" && sync
-@@ -148,7 +209,12 @@ while [ -f "$EXEC_PATH" ]; do
+@@ -148,7 +211,12 @@ while [ -f "$EXEC_PATH" ]; do
  		CMD="$(cat "$NEXT_PATH")"
  		parse_hook_cmd "$CMD"
  		"$SYSTEM_PATH/bin/run_hooks.sh" pre-launch.d
@@ -1780,7 +1782,7 @@ index f9f7404..3d25a2d 100644
              []() -> std::any {
                  return std::string(PLAT_getModel()); }
              },
-@@ -1130,37 +1187,101 @@ int main(int argc, char *argv[])
+@@ -1130,37 +1187,102 @@ int main(int argc, char *argv[])
                  PLAT_getOsVersionInfo(osver, 128);
                  return std::string(osver); }
              },
@@ -1797,6 +1799,7 @@ index f9f7404..3d25a2d 100644
 +            new MenuItem{ListItemType::Button, "Button test", "Press every button and see it light up", makeScreenOpener(Kids_buttonTest)},
 +            new MenuItem{ListItemType::Button, "Stick calibration", "Set the middle and the edges of the stick", makeScreenOpener(Kids_calibrate)},
 +            new MenuItem{ListItemType::Button, "Stick check", "Saves a report about the stick, changes nothing", makeScreenOpener(Kids_stickCheck)},
++            new MenuItem{ListItemType::Button, "Smooth stick", "Stops the stick from snapping to straight lines", makeScreenOpener(Kids_smoothStick)},
 +        });
 +
 +        std::vector<AbstractMenuItem*> codeItems = {
@@ -1900,7 +1903,7 @@ index f9f7404..3d25a2d 100644
  
          SDL_Surface* bgbmp = IMG_Load(SDCARD_PATH "/bg.png");
          SDL_Surface* convertedbg = SDL_ConvertSurfaceFormat(bgbmp, SDL_PIXELFORMAT_RGB565, 0);
-@@ -1191,6 +1312,8 @@ int main(int argc, char *argv[])
+@@ -1191,6 +1313,8 @@ int main(int argc, char *argv[])
              ctx.menu->handleInput(ctx.dirty, appQuit);
  
              PWR_update(&ctx.dirty, &ctx.show_setting, nullptr, nullptr);

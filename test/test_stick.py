@@ -1,5 +1,6 @@
-"""The stick check: src/stick.c, built for this computer, on pretend /proc, /sys and /dev trees. Needs Linux and cc, or
-the zig package of the build. Needs no root. test_handheld.py uses the fake files and the rolled stick made here."""
+"""The stick check and smooth stick: src/stick.c, built for this computer, on pretend /proc, /sys and /dev trees, and
+the stick maths of src/kids.c. Needs Linux and cc, or the zig package of the build. Needs no root. test_handheld.py uses the
+fake files and the rolled stick made here."""
 import gzip,math,os,random,re,shutil,stat,struct,subprocess,sys,tempfile
 T=os.path.dirname(os.path.abspath(__file__)); fails=[]
 def check(n,good,got=None): print('PASS' if good else 'FAIL',n,'' if good or got is None else got,flush=True); good or fails.append(n)
@@ -15,7 +16,9 @@ HEAP=0x60000000
 KOFF=0x10000 # where memory starts in the fake /proc/kcore
 BASES=(0xffffffc000000000,0xffff800000000000,0xffff000000000000)
 DELTA=(BASES[0]-RAM)&M64
-STOCK=(0x6f6,0x700,0x6f0,0x700)
+STOCK=(1782,1792,1688,1712) # the driver's rest zones on the RG40XX V
+SMOOTH=(1,1,1,1) # and as KidsUI leaves them
+VERSION='Linux version 4.9.170 (test)'
 def iomem(zero=False):
     rows=[(0,RAM,RAM_LEN,'System RAM'),(2,*CODE,'Kernel code'),(2,*DATA,'Kernel data'),(2,*RESERVED,'reserved'),(0,0x01c00000,0x1000,'/soc/uart')]
     return ''.join(' '*i+('00000000-00000000' if zero else f'{a:08x}-{a+n-1:08x}')+f' : {name}\n' for i,a,n,name in rows)
@@ -23,7 +26,7 @@ KALLSYMS=('ffffff8008080000 T _text\nffffff8009200000 D _sdata\nffffff80087f1000
           'ffffff8008100000 T something_else\nffffff8009400000 B _end\nffffff8009000000 d joypad_table\t[joypad]\nffffff8008200000 T _text_other\n')
 def table(rest=STOCK,axes=4):
     "the driver's records, one per axis"
-    return b''.join(struct.pack('<iiiiiiB3xiii',0,(5,4,3,2)[i],4096,-4096,rest[i],2,1,(300,500,300,400)[i],450,450) for i in range(axes))
+    return b''.join(struct.pack('<iiiiiiB3xiii',0,(5,4,3,2)[i],4096,-4096,rest[i],2,1,300,300,300) for i in range(axes))
 def kdata(blocks,at,value): blocks[DATA[0]+at]=struct.pack('<Q',value&M64)
 def memory(delta=DELTA,rest=STOCK,found=True,static=False):
     "physical address -> bytes: the kernel's data with a pointer to the table, and pointers that must lead nowhere"
@@ -61,6 +64,12 @@ def fake_proc(folder):
     os.makedirs(folder,exist_ok=True); b=memory(); del b[DT[0]+0x100] # the handheld has no device tree that says this is reserved
     write_kcore(folder+'/kcore',b)
     return dict(iomem=iomem().encode(),kallsyms=KALLSYMS.encode(),kcore=folder+'/kcore')
+def fake_mem(path,rest=STOCK):
+    "for the emulated handheld: its /dev/mem, and what to put over its /proc/iomem"
+    b=memory(rest=rest); del b[DT[0]+0x100]; write_devmem(path,b); return iomem().encode()
+def rests(path):
+    "the four rest zones of the table in a fake /dev/mem"
+    with open(path,'rb') as f: return tuple(struct.unpack('<i',os.pread(f.fileno(),4,HEAP+i*0x28+0x10))[0] for i in range(4))
 
 ###############################
 # pretend stick
@@ -94,6 +103,8 @@ def samples(seconds=20,pair=0,noise=0,offset=0,**k):
 ###############################
 # the tests
 
+WRAP=['-Wl,--wrap='+n for n in ('pread','pwrite','open','fopen','fsync')]
+CC=[] # the compiler that worked
 def build(W):
     compilers=[[c] for c in ('cc','gcc','clang') if shutil.which(c)]+[[sys.executable,'-m','ziglang','cc']]; last=''
     flags=['-std=gnu99','-Wall','-Werror','-g','-O1','-DKIDSUI_VERSION="test"',T+'/../src/stick.c']
@@ -101,30 +112,161 @@ def build(W):
         for san in (['-fsanitize=address,undefined'],['-fsanitize=undefined'],[]):
             r=subprocess.run(cc+flags+san+['-o',W+'/stick'],capture_output=True,text=True)
             if not r.returncode and subprocess.run([W+'/stick'],capture_output=True).returncode==2:
-                print('built with',' '.join(cc+san))
-                # a second build writes down every pread, to show what is read
+                print('built with',' '.join(cc+san)); CC[:]=cc+san
+                # a second build writes down what is read, written and opened for writing, and can make a write fail
                 open(W+'/spy.c','w').write(SPY)
-                r=subprocess.run(cc+flags+['-U_FORTIFY_SOURCE',W+'/spy.c','-Wl,--wrap=pread','-o',W+'/spy'],capture_output=True,text=True)
+                r=subprocess.run(cc+flags+['-U_FORTIFY_SOURCE',W+'/spy.c',*WRAP,'-o',W+'/spy'],capture_output=True,text=True)
                 if r.returncode: print(r.stderr)
                 return not r.returncode
             last=r.stderr
     sys.exit('cannot build: '+last)
 SPY=r'''
 #define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 ssize_t __real_pread(int fd, void* to, size_t n, off_t at);
-ssize_t __wrap_pread(int fd, void* to, size_t n, off_t at) {
-	char link[64], name[4096];
+ssize_t __real_pwrite(int fd, const void* from, size_t n, off_t at);
+int __real_open(const char* path, int flags, ...);
+FILE* __real_fopen(const char* path, const char* mode);
+int __real_fsync(int fd);
+static void name_of(int fd, char* name, size_t max) {
+	char link[64];
 	snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
-	ssize_t len = readlink(link, name, sizeof(name)-1);
+	ssize_t len = readlink(link, name, max-1);
 	name[len<0 ? 0 : len] = '\0';
-	FILE* log = fopen(getenv("STICK_READS"), "a");
-	if (log) { fprintf(log, "%lld %zu %s\n", (long long)at, n, name); fclose(log); }
+}
+__attribute__((format(printf,2,3))) static void note(const char* to, const char* format, ...) {
+	const char* path = getenv(to);
+	FILE* log = path ? __real_fopen(path, "a") : NULL;
+	if (!log) return;
+	va_list a;
+	va_start(a, format);
+	vfprintf(log, format, a);
+	va_end(a);
+	fclose(log);
+}
+static void poke(void) { // something else changes a value in memory
+	const char* at = getenv("STICK_POKE");
+	const char* mem = getenv("STICK_MEM");
+	if (!at || !mem) return;
+	int fd = __real_open(mem, O_WRONLY), v = 7;
+	if (fd<0) return;
+	if (__real_pwrite(fd, &v, 4, atoll(at))!=4) abort();
+	close(fd);
+}
+ssize_t __wrap_pread(int fd, void* to, size_t n, off_t at) {
+	char name[4096];
+	name_of(fd, name, sizeof(name));
+	note("STICK_READS", "%lld %zu %s\n", (long long)at, n, name);
 	return __real_pread(fd, to, n, at);
 }
+ssize_t __wrap_pwrite(int fd, const void* from, size_t n, off_t at) {
+	static int count = 0;
+	char name[4096], state[64] = "absent";
+	name_of(fd, name, sizeof(name));
+	const char* path = getenv("STICK_STATE");
+	FILE* f = path ? __real_fopen(path, "r") : NULL;
+	if (f) {
+		if (!fgets(state, sizeof(state), f)) state[0] = '\0';
+		state[strcspn(state, " \n")] = '\0';
+		fclose(f);
+	}
+	int value = 0;
+	memcpy(&value, from, n<4 ? n : 4);
+	note("STICK_LOG", "pwrite %lld %zu %d %s %s\n", (long long)at, n, value, state, name);
+	count++;
+	const char* fail = getenv("STICK_FAIL"); // "3": the third write fails, "3+": and all after it
+	const char* lose = getenv("STICK_LOSE"); // says it worked, writes nothing
+	if (fail && (count==atoi(fail) || (strchr(fail, '+') && count>atoi(fail)))) { errno = EIO; return -1; }
+	if (lose && count==atoi(lose)) return n;
+	ssize_t r = __real_pwrite(fd, from, n, at);
+	if (count==4) poke();
+	return r;
+}
+int __wrap_open(const char* path, int flags, ...) {
+	int mode = 0;
+	if (flags & O_CREAT) {
+		va_list a;
+		va_start(a, flags);
+		mode = va_arg(a, int);
+		va_end(a);
+	}
+	if ((flags & O_ACCMODE)!=O_RDONLY) {
+		note("STICK_LOG", "open %s\n", path);
+		if (getenv("STICK_POKE_FIRST") && strstr(path, "/dev/mem")) poke();
+	}
+	return __real_open(path, flags, mode);
+}
+FILE* __wrap_fopen(const char* path, const char* mode) {
+	if (strpbrk(mode, "wa+")) note("STICK_LOG", "open %s\n", path);
+	return __real_fopen(path, mode);
+}
+int __wrap_fsync(int fd) {
+	char name[4096];
+	name_of(fd, name, sizeof(name));
+	note("STICK_LOG", "fsync %s\n", name);
+	return __real_fsync(fd);
+}
 '''
+# src/kids.c with just enough of NextUI to compile it, to try Kids_stick()
+STUBS={'platform.h':'','api.h':'static struct { void* small; } font;\n',
+'defines.h':'#define KIDS_MODE_PATH "/nowhere"\n#define SHARED_USERDATA_PATH "/nowhere"\n#define PADDING 1\n#define BUTTON_PADDING 1\n#define PILL_SIZE 2\n#define SCALE1(x) (x)\n',
+'utils.h':'static inline int exists(char* p) { (void)p; return 0; }\nstatic inline void putFile(char* p, char* s) { (void)p; (void)s; }\n',
+'sdl.h':'''#include <stddef.h>
+#include <stdint.h>
+typedef struct SDL_Surface { int h; } SDL_Surface;
+typedef struct SDL_Rect { int x, y, w, h; } SDL_Rect;
+typedef struct SDL_Color { int r, g, b; } SDL_Color;
+static inline uint32_t SDL_GetTicks(void) { return 0; }
+static inline SDL_Surface* TTF_RenderUTF8_Blended(void* f, const char* s, SDL_Color c) { (void)f; (void)s; (void)c; return NULL; }
+static inline void SDL_BlitSurface(SDL_Surface* a, void* b, SDL_Surface* c, SDL_Rect* d) { (void)a; (void)b; (void)c; (void)d; }
+static inline void SDL_FreeSurface(SDL_Surface* s) { (void)s; }
+''',
+'driver.c':'''#include <stdlib.h>
+#include "kids.c"
+// usage: maths [lo mid hi lo mid hi], then "x y" lines on stdin, as the left stick reports them
+int main(int argc, char** argv) {
+	for (int i=0; i<2 && argc==7; i++) kids_raw.cal[i] = (Kids_Axis){1, atoi(argv[1+i*3]), atoi(argv[2+i*3]), atoi(argv[3+i*3])};
+	int a, b;
+	while (scanf("%d %d", &a, &b)==2) {
+		int x, y;
+		kids_raw.axis[0] = a;
+		kids_raw.axis[1] = b;
+		Kids_stick(0, &x, &y);
+		printf("%d %d\\n", x, y);
+	}
+	return 0;
+}
+'''}
+def maths(W):
+    for n,x in STUBS.items(): open(f'{W}/{n}','w').write(x)
+    r=subprocess.run(CC+['-std=gnu99','-Wall','-g','-O1','-D_GNU_SOURCE','-I'+W,'-I'+T+'/../src',W+'/driver.c','-o',W+'/maths','-lm'],capture_output=True,text=True)
+    if r.returncode: check('the stick maths builds',False,r.stderr); return
+    def out(points,cal=()):
+        r=subprocess.run([W+'/maths',*map(str,cal)],input=''.join(f'{x} {y}\n' for x,y in points),capture_output=True,text=True,timeout=60)
+        if r.returncode or r.stderr: check('no error in the stick maths',False,r.stderr)
+        return [tuple(map(int,l.split())) for l in r.stdout.splitlines()]
+    def circle(radius): return [(round(radius*math.cos(i/57)),round(radius*math.sin(i/57))) for i in range(358)]
+    def turned(points,got): return max(abs(math.remainder(math.atan2(y,x)-math.atan2(b,a),2*math.pi)) for (x,y),(a,b) in zip(points,got))
+    zero=lambda got: set(got)=={(0,0)}
+    check('no calibration: nothing within 8% of the middle',zero(out([(0,0),(327,0),(0,-327),(-231,231)]))and not zero(out([(335,0)])))
+    for name,dx,dy in (('straight',1,0),('a diagonal',math.sqrt(.5),math.sqrt(.5)),('20 degrees',.94,.342),('the other way',-.6,-.8)):
+        got=out([(round(d*dx),round(d*dy)) for d in range(2300)])
+        check(f'{name}: no jump and never backwards',all(abs(b[i])>=abs(a[i]) and abs(b[i]-a[i])<=3 for a,b in zip(got,got[1:]) for i in (0,1)))
+    far=[(2048,0),(0,-2049),(-3000,1500),(4096,4096),(1500,1500),(5000,0)]
+    check('from half way on it is as reported',out(far)==far,out(far))
+    for share in (.3,.6):
+        p=circle(share*4096); got=out(p); check(f'no direction is bent at {share:.0%}',turned(p,got)<.003,turned(p,got))
+    middle0,middle1=(-4096,0,4096)*2,(-4095,1,4097)*2
+    check('a calibration with middle 0: 10%',zero(out([(409,0),(0,-409),(287,287)],middle0)) and not zero(out([(413,0)],middle0)))
+    check('any other calibration: 6%',zero(out([(245,1),(1,-243)],middle1)) and not zero(out([(288,1)],middle1)) and not zero(out([(287,1)],(-4096,0,4096,-4095,1,4097))))
+    p=circle(.6*4096); got=out(p,middle0); check('calibrated: no direction is bent either',turned(p,got)<.003,turned(p,got))
+
 def snapshot(folder):
     "everything about a tree that writing would change. The sparse memory files are too big to read"
     o={}
@@ -206,7 +348,8 @@ def main():
         text=open(out,errors='replace').read()
         check('the report is added to, and ends with Finished.',text.startswith('before\n') and text.endswith('Finished.\n'),text[-300:])
         if spy:
-            log=r+'-reads'; os.makedirs(os.path.dirname(log),exist_ok=True); run('memory',r+'-report2',r,exe='spy',env={'STICK_READS':log})
+            log=r+'-reads'; os.makedirs(os.path.dirname(log),exist_ok=True); run('memory',r+'-report2',r,exe='spy',env={'STICK_READS':log,'STICK_LOG':r+'-writes'})
+            check('memory opens nothing but the report for writing',open(r+'-writes').read().split('\n')[:1]==[f'open {r}-report2'] and not [l for l in open(r+'-writes').read().splitlines() if l.startswith(('open ','pwrite ')) and l!=f'open {r}-report2'])
             reads=[l.split(' ',2) for l in open(log).read().splitlines()] if os.path.exists(log) else []; bad=[]
             for at,size,name in reads:
                 at,size=int(at),int(size)
@@ -221,6 +364,7 @@ def main():
     check('through /proc/kcore, and /dev/mem reads the same','through /proc/kcore' in text and 'through /dev/mem: the same' in text and 'half a second later it was the same' in text)
     check('with the pointer, what is around it, and the fields by name','pointer to it is at +0x1000' in text and '-12: 4 (0x4)' in text and 'Axis 3:' in text and 'rest zone 1782, as expected' in text and 'DIFFERENT' not in text,text)
     check('the ranges never read are listed','0x48000000 - 0x481fffff' in text and '0x50000000 - 0x500fffff' in text)
+    said,text,at=search(memory(rest=SMOOTH)); check('all rest zones 1: fixed',said=='memory fixed' and at==['0x60000000'] and 'rest zone 1, changed by KidsUI' in text and 'DIFFERENT' not in text,(said,text))
     said,text,at=search(memory(rest=(0x500,)*4)); check('other values: other',said=='memory other' and 'DIFFERENT, expected 1782' in text,(said,text))
     said,text,at=search(memory(found=False)); check('no table: missing',said=='memory missing' and not at and re.search(r'Followed [1-9]\d* pointers',text),(said,text))
     said,text,at=search(memory(static=True)); check('a static table in the kernel data',said=='memory found' and at==['0x41208000'] and 'static table' in text,(said,at,text))
@@ -239,7 +383,105 @@ def main():
     for what,k in (('cut short',dict(change=cut(KOFF+0x100000))),('cut inside its headers',dict(change=cut(100))),('garbage',dict(change=junk)),('too many headers',dict(phnum=60000))):
         said,text,at=search(**k); check(f'/proc/kcore {what}: /dev/mem is used',said=='memory found' and 'through /dev/mem ...' in text,(said,text))
         said,text,at=search(devmem=False,**k); check(f'/proc/kcore {what}, and no /dev/mem',said=='memory unreadable',(said,text))
-    if not spy: print('SKIP: reads were not watched, the second build failed')
+
+    if spy:
+        r=new(); put(r,'proc/version',VERSION); out=r+'-report'; run('report',r+'-none',out,r,exe='spy',env={'STICK_LOG':r+'-writes'})
+        check('report opens nothing but the report for writing',open(r+'-writes').read().splitlines()[:1]==[f'open {out}'] and not [l for l in open(r+'-writes').read().splitlines() if l.startswith(('open ','pwrite ')) and l!=f'open {out}'])
+    else: print('SKIP: reads and writes were not watched, the second build failed')
+
+    # smooth stick
+    RESTS=[HEAP+i*0x28+0x10 for i in range(4)]
+    def root(blocks=None,version=VERSION,devmem=True,zero=False):
+        blocks=memory() if blocks is None else blocks; r=new(); put(r,'proc/iomem',iomem(zero)); put(r,'proc/version',version+'\nsecond line\n')
+        if devmem: os.makedirs(r+'/dev'); write_devmem(r+'/dev/mem',blocks)
+        return r,blocks
+    def state(r):
+        try: return open(r+'-state').read()
+        except OSError: return None
+    def holds(r,blocks,rest=None):
+        "the fake memory is as it was made, but for the rest zones"
+        want=dict(blocks)
+        if rest: t=bytearray(want[HEAP]); [struct.pack_into('<i',t,i*0x28+0x10,v) for i,v in enumerate(rest)]; want[HEAP]=bytes(t)
+        with open(r+'/dev/mem','rb') as f: return os.fstat(f.fileno()).st_size==RAM+RAM_LEN and all(os.pread(f.fileno(),len(x),at)==x for at,x in want.items())
+    def fix(r,cmd='fix',watch=False,env={},at=None):
+        "returns the last line, and with watch what was written and opened"
+        at=at or r+'-state'; log,reads=r+'-log',r+'-reads'
+        for f in (log,reads): os.path.exists(f) and os.unlink(f)
+        said=run(cmd,at,r,exe='spy' if watch else 'stick',env={'STICK_LOG':log,'STICK_READS':reads,'STICK_STATE':at,'STICK_MEM':r+'/dev/mem',**env} if watch else None)
+        last=said.split('\n')[-1]
+        if not watch: return last
+        lines=[l.split(' ') for l in open(log).read().splitlines()] if os.path.exists(log) else []
+        for l in open(reads).read().splitlines() if os.path.exists(reads) else []:
+            where,size,name=l.split(' ',2)
+            if not name.endswith('/dev/mem') or any(int(where)<a+n and a<int(where)+int(size) for a,n in (RESERVED,CODE)) or not RAM<=int(where)<=RAM+RAM_LEN-int(size): check('only allowed memory is read',False,l)
+        return last,lines
+    writes=lambda lines: [(int(l[1]),int(l[2]),int(l[3])) for l in lines if l[0]=='pwrite']
+    opened=lambda lines,r: [l[1] for l in lines if l[0]=='open' and l[1]==r+'/dev/mem']
+
+    # with the sanitizers
+    r,b=root()
+    check('fix: on',fix(r)=='fix on' and state(r) is None,state(r)); check('only the rest zones changed, each now 1',holds(r,b,SMOOTH))
+    check('again: still on',fix(r)=='fix on' and holds(r,b,SMOOTH) and state(r) is None)
+    check('unfix: off, memory exactly as before',fix(r,'unfix')=='fix off' and holds(r,b) and state(r)=='off\n')
+    check('and the next start leaves it alone',fix(r)=='fix skipped switched off' and holds(r,b) and state(r)=='off\n')
+    os.unlink(r+'-state'); check('without the state file it is on again',fix(r)=='fix on' and holds(r,b,SMOOTH))
+    r,b=root(memory(rest=(1,1792,1,1712))); check('changed in part: completed',fix(r)=='fix on' and holds(r,b,SMOOTH))
+    r,b=root(memory(rest=(1,1792,1,1712))); check('changed in part: undone',fix(r,'unfix')=='fix off' and holds(r,b,STOCK))
+    r,b=root(); check('unfix when never on',fix(r,'unfix')=='fix off' and holds(r,b) and state(r)=='off\n')
+
+    if spy:
+        r,b=root(); said,lines=fix(r,watch=True)
+        check('four writes of four bytes, to the rest zones, each of 1',said=='fix on' and writes(lines)==[(a,4,1) for a in RESTS],lines)
+        check('/dev/mem is opened for writing once, and nothing but it and the state file',[l[1] for l in lines if l[0]=='open']==[r+'-state',r+'/dev/mem'],lines)
+        first=next((i for i,l in enumerate(lines) if l[0]=='pwrite'),0)
+        check('trying is on the card before the first write',lines[first][4]=='trying' and ['fsync',r+'-state'] in lines[:first] and ['fsync',os.path.dirname(r)] in lines[:first],lines)
+        said,lines=fix(r,watch=True); check('already on: nothing written, /dev/mem not opened for writing',said=='fix on' and not writes(lines) and not opened(lines,r),lines)
+        said,lines=fix(r,'unfix',watch=True); check('unfix writes the driver\'s own four',said=='fix off' and writes(lines)==[(a,4,v) for a,v in zip(RESTS,STOCK)] and holds(r,b),lines)
+
+        def untouched(what,said_want,blocks=None,state_want='other',**k):
+            r,b=root(blocks,**k); said,lines=fix(r,watch=True)
+            good=said==said_want and not writes(lines) and not opened(lines,r) and (not k.get('devmem',True) or holds(r,b))
+            if state_want=='other': good=good and state(r)==f'other {VERSION}\n'
+            check(f'{what}: {said_want}, nothing written',good,(said,state(r),lines))
+            return r,b
+        def changed(record,at,rest=STOCK):
+            m=memory(rest=rest); t=bytearray(m[HEAP]); p=record*0x28+at
+            if at==0x18: t[p]^=3
+            else: struct.pack_into('<i',t,p,struct.unpack_from('<i',t,p)[0]+5)
+            m[HEAP]=bytes(t); return m
+        for i in range(4):
+            for at in (0,4,8,0xc,0x10,0x14,0x18,0x1c,0x20,0x24): untouched(f'record {i}, another value at +{at:#x}','fix other',changed(i,at))
+        untouched('another value beside rest zones of 1','fix other',changed(2,0x1c,SMOOTH))
+        untouched('the rest zones in another order','fix other',memory(rest=(1792,1782,1688,1712)))
+        for axes in (3,5):
+            m=memory(); m[DATA[0]+0xff4]=struct.pack('<I',axes); untouched(f'{axes} axes in front of the pointer','fix other',m)
+        m=memory(); m[HEAP]=table(axes=2); untouched('only two records','fix other',m)
+        m=memory(); m[HEAP]=table()+table()[3*0x28:]; untouched('five records','fix other',m)
+        m=memory(); m[HEAP+0x400000]=table(); kdata(m,0x4000,DELTA+HEAP+0x400000); m[DATA[0]+0x3ff4]=struct.pack('<I',4); untouched('two such tables','fix other',m)
+        untouched('a static table','fix other',memory(static=True))
+        m=memory(found=False); m[RESERVED[0]+0x200]=table(); kdata(m,0x1000,DELTA+RESERVED[0]+0x200); m[DATA[0]+0xff4]=struct.pack('<I',4); untouched('a table in reserved memory','fix other',m)
+        untouched('no /dev/mem','fix other',devmem=False)
+        untouched('addresses hidden in /proc/iomem','fix other',zero=True)
+        r,b=root(devmem=False); os.makedirs(r+'/dev/mem'); said,lines=fix(r,watch=True); check('/dev/mem that cannot be read: fix other',said=='fix other' and not writes(lines),(said,lines))
+        r,b=root(memory(found=False)); check('unfix with no table: off',fix(r,'unfix')=='fix off' and state(r)=='off\n')
+        r,b=root(devmem=False); check('unfix without /dev/mem: off',fix(r,'unfix')=='fix off' and state(r)=='off\n')
+
+        for text in ('trying\n','off\n','failed\n','garbage\n','',f'other {VERSION}\n'):
+            r,b=root(); open(r+'-state','w').write(text); said,lines=fix(r,watch=True)
+            check(f'state {text.strip()!r}: skipped',said.startswith('fix skipped ') and not lines and holds(r,b) and state(r)==text,(said,lines))
+        r,b=root(); os.makedirs(r+'-state'); said,lines=fix(r,watch=True); check('a state file that cannot be read: skipped',said=='fix skipped the state file cannot be read' and not writes(lines) and holds(r,b),said)
+        r,b=root(); said,lines=fix(r,watch=True,at=r+'/nowhere/state'); check('a state file that cannot be written: failed, nothing written',said=='fix failed' and not writes(lines) and not opened(lines,r) and holds(r,b),(said,lines))
+        r,b=root(); open(r+'-state','w').write('other Linux version of before\n'); check('another kernel is looked at again',fix(r)=='fix on' and holds(r,b,SMOOTH) and state(r) is None)
+
+        for what,env in (('the third write fails',{'STICK_FAIL':'3'}),('the first write fails',{'STICK_FAIL':'1'}),('a write does not stick',{'STICK_LOSE':'2'}),
+            ('something else changes afterwards',{'STICK_POKE':str(HEAP+0x28*3)})):
+            r,b=root(); said,lines=fix(r,watch=True,env=env)
+            check(f'{what}: failed, the driver\'s own rest zones are back',said=='fix failed' and rests(r+'/dev/mem')==STOCK and writes(lines)[-4:]==[(a,4,v) for a,v in zip(RESTS,STOCK)] and state(r)=='failed\n',(said,state(r),lines))
+        r,b=root(); said,lines=fix(r,watch=True,env={'STICK_POKE':str(HEAP+4),'STICK_POKE_FIRST':'1'})
+        check('the table changes before the first write: nothing written',said=='fix failed' and not writes(lines) and rests(r+'/dev/mem')==STOCK,(said,lines))
+        r,b=root(); fix(r); said,lines=fix(r,'unfix',watch=True,env={'STICK_FAIL':'1+'})
+        check('unfix that cannot write: failed, and off from the next start',said=='fix failed' and state(r)=='off\n',(said,state(r)))
+    maths(W)
     shutil.rmtree(W)
     print('FAILED: '+', '.join(fails) if fails else 'All passed'); sys.exit(bool(fails))
 if __name__=='__main__': main()

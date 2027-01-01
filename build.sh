@@ -51,7 +51,7 @@ $PY branding/make_start_file.py "$W/base/h700/dmenu.bin" "$U/workspace/h700/boot
 # file transfer: its own small program, with the page inside
 $PY tools/embed_page.py "$W/files"
 $PY -m ziglang cc -target aarch64-linux-musl -static -Os -s -pthread -I"$W/files" src/files.c -o "$H/bin/kidsui-files.elf"
-# stick check: reads only, see src/stick.c
+# stick check and smooth stick, see src/stick.c
 $PY -m ziglang cc -target aarch64-linux-musl -static -Os -s -DKIDSUI_VERSION="\"$KIDSUI_VERSION\"" src/stick.c -o "$H/bin/kidsui-stick.elf"
 mkdir -p "$S/.system/rg35xxplus/bin" "$S/.system/rg35xxplus/paks/MinUI.pak"
 cp bridge/install.sh "$S/.system/rg35xxplus/bin/"; cp bridge/launch.sh "$S/.system/rg35xxplus/paks/MinUI.pak/"

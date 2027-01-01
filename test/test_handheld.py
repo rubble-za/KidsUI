@@ -11,7 +11,7 @@ def px(n): return Image.open(f'{SHOTS}/{n}.png').tobytes()
 S='.userdata/shared/'; COMBO=('L1','R2','SELECT','X')
 # the adult menu (settings.elf) from the top, as an RG40XX V shows it, and its submenus. A tool gets its own name in TOOLS
 MAIN=['lock','mode','update','files','network','bluetooth','display','system','appearance','controls','code','ingame','tools','anbernic','about']
-SUB=dict(appearance=['colours'],controls=['test','stick','check'],code=['change','welcome'])
+SUB=dict(appearance=['colours'],controls=['test','stick','check','smooth'],code=['change','welcome'])
 def top(n): return Image.open(f'{SHOTS}/{n}.png').convert('RGB').crop((0,0,640,400)) # without the button hints
 def same_top(a,b): return max(m for _,m in ImageChops.difference(top(a),top(b)).getextrema())<80
 def tools(): # as the menu lists them
@@ -164,6 +164,35 @@ def stickfreeze(d,a,b,REP,OLD,MARK,report,forget,roll,check_stick):
     d=boot(a,b,proc=fake_proc(TMP+'/stickproc')); unlock(d); row(d,'check'); check_stick(True); d.shot('sc_found'); text=report()
     check('the table in memory is found',text.count('Found at physical 0x60000000')==1 and 'rest zone 1782, as expected' in text and 'DIFFERENT' not in text and text.endswith('Finished.\n'))
     check('and the screen says so',not d.same('sc_found','sc_skipped') and not b.has(MARK)); d.close()
+FIX,FIXLOG=S+'kidsui-stick-fix','.userdata/h700/logs/stickfix.txt'
+def fixed(d,b,line,what):
+    "waits for the log to end with line"
+    last=lambda: ((b.get(FIXLOG) or b'').decode(errors='replace').strip().split('\n'))[-1]
+    try: d.until(lambda: last()==line,60,line); check(what,True)
+    except Exception as e: print(e,last()); check(what,False)
+def stickfix():
+    "smooth stick at start: set every time, and left alone when it has to be"
+    from test_stick import fake_mem,rests,STOCK,SMOOTH
+    a,b=cards(); m=TMP+'/stickmem'
+    def start(rest=STOCK):
+        io_=fake_mem(m,rest); return boot(a,b,proc=dict(iomem=io_),mem=m)
+    d=start(); fixed(d,b,'fix on','the start sets it'); check('the rest zones in memory are 1, and no state file is left',rests(m)==SMOOTH and not b.has(FIX)); d.close()
+    d=start(); fixed(d,b,'fix on','and the next start again'); check('in the fresh memory too',rests(m)==SMOOTH); d.close()
+    b.put('trying\n',FIX); d=start(); fixed(d,b,'fix skipped an earlier attempt did not finish','after an attempt that froze it is skipped'); check('memory is untouched and the handheld starts',rests(m)==STOCK and d.running('nextui.elf') and b.get(FIX)==b'trying\n'); d.close()
+    os.unlink(b.p+'/'+FIX); other=(0x500,)*4; d=start(other); fixed(d,b,'fix other','another driver is recognised'); check('untouched, and remembered',rests(m)==other and (b.get(FIX) or b'').startswith(b'other Linux')); d.close()
+    d=start(); fixed(d,b,'fix skipped not this driver','and not looked at again'); check('memory untouched',rests(m)==STOCK)
+    unlock(d); row(d,'smooth'); d.settle(); d.shot('ss_other'); d.tap('A',t=1); fixed(d,b,'fix on','TRY AGAIN looks again'); check('and sets it when it is this driver after all',rests(m)==SMOOTH and not b.has(FIX)); d.close()
+def stickmenu():
+    "Controls, Smooth stick: off stays off after a restart, and on again"
+    from test_stick import fake_mem,rests,STOCK,SMOOTH
+    a,b=cards(); m=TMP+'/stickmem'
+    def start():
+        io_=fake_mem(m); return boot(a,b,proc=dict(iomem=io_),mem=m)
+    d=start(); fixed(d,b,'fix on','on after the start'); unlock(d); row(d,'smooth'); d.settle(); d.shot('ss_on')
+    d.tap('A',t=1); fixed(d,b,'fix off','TURN OFF'); d.settle(); d.shot('ss_turned_off'); check('memory is as before, and it stays so',rests(m)==STOCK and b.get(FIX)==b'off\n'); d.tap('A',t=1.5); d.close()
+    d=start(); fixed(d,b,'fix skipped switched off','off after a restart'); check('memory untouched',rests(m)==STOCK)
+    unlock(d); row(d,'smooth'); d.settle(); d.shot('ss_off'); check('the screens for on and off differ',not d.same('ss_on','ss_off'))
+    d.tap('A',t=1); fixed(d,b,'fix on','TURN ON'); d.settle(); d.shot('ss_turned_on'); check('memory is changed again, no state file',rests(m)==SMOOTH and not b.has(FIX)); d.tap('A',t=1.5); d.close()
 class Web:
     def __init__(s):
         s.dir=TMP+'/web'; shutil.rmtree(s.dir,ignore_errors=True); os.makedirs(s.dir); s.asked=[]
@@ -214,7 +243,7 @@ def layouts():
         unlock(d,'2468'); check('the parent\'s own code still works',d.tmp('kidsui-adult')); d.close(); d=boot(a,b); check('and it starts again',True); d.close()
     new=zipfile.ZipFile(io.BytesIO(pkg('TF2 card/MinUI.zip'))); version=new.read('.system/kidsui-version')
     check('NextUI\'s button test is not in the package',not any(n.startswith('Tools/h700/Input.pak') for n in new.namelist()))
-    for v in ('0.3.1','0.3.2','0.3.3','0.3.4','0.3.5','0.3.6','0.3.7'):
+    for v in ('0.3.1','0.3.2','0.3.3','0.3.4','0.3.5','0.3.6','0.3.7','0.3.8'):
         older=T+f'/../release/KidsUI-{v}-RG40XX.zip'
         if not os.path.exists(older) or os.path.realpath(older)==os.path.realpath(PKG): continue
         a,b=cards(); a.put(pkg('TF1 card/dmenu.bin',older),'dmenu.bin'); zipfile.ZipFile(io.BytesIO(pkg('TF2 card/MinUI.zip',older))).extractall(b.p); sh(f'chmod -R a+x {b.p}/.system {b.p}/Tools')
@@ -506,7 +535,7 @@ def keyboard():
     check('the Wi-Fi prompt opens again and the typed password reaches Wi-Fi',told()); time.sleep(8); d.close()
 import io
 from urllib.parse import quote
-parts=dict(install=install,welcome=welcome,colours=colours,adult=adult,controls=controls,anbernic=anbernic,updates=updates,layouts=layouts,wifi=wifi,lights=lights,stickcheck=stickcheck,stickfreeze=lambda: stickcheck(True),files=files,sleep=sleep,discs=discs,keyboard=keyboard)
+parts=dict(install=install,welcome=welcome,colours=colours,adult=adult,controls=controls,anbernic=anbernic,updates=updates,layouts=layouts,wifi=wifi,lights=lights,stickcheck=stickcheck,stickfreeze=lambda: stickcheck(True),stickfix=stickfix,stickmenu=stickmenu,files=files,sleep=sleep,discs=discs,keyboard=keyboard)
 for n in sys.argv[1:] or parts:
     print('--',n,flush=True)
     try: parts[n]()

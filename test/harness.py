@@ -32,7 +32,7 @@ import atexit; atexit.register(lambda: xv and xv.kill())
 class Device:
     "one power-on. The next one is a new Device with the same cards"
     K=dict(UP=103,DOWN=108,LEFT=105,RIGHT=106,A=304,B=305,X=307,Y=306,START=311,SELECT=310,MENU=312,L1=308,R1=309,L2=314,R2=315,L3=313,PLUS=115,MINUS=114,POWER=116)
-    def __init__(s,tf1,tf2,battery=90,charging=False,proc={}):
+    def __init__(s,tf1,tf2,battery=90,charging=False,proc={},mem=None):
         global xv
         for d in glob.glob('/proc/[0-9]*'): # an earlier run that broke off
             try: os.readlink(d+'/root')==R and os.kill(int(d[6:]),9)
@@ -59,6 +59,9 @@ class Device:
         for n,x in proc.items():
             if isinstance(x,bytes): f=f'{TMP}/proc-{n}'; open(f,'wb').write(x); x=f
             over+=f"mount --bind '{x}' proc/{n}; "
+        # mem: a file that is the handheld's /dev/mem. Without it there is none
+        if os.path.lexists(R+'/dev/mem'): os.unlink(R+'/dev/mem')
+        if mem: open(R+'/dev/mem','w').close(); over+=f"mount --bind '{mem}' dev/mem; "
         inner=f'''mount --make-rprivate /; mount --bind {R} {R}; cd {R}; mount -t proc proc proc; [ -e proc/sysrq-trigger ] && mount --bind /dev/null proc/sysrq-trigger
 {over}
 mount --bind {port} dev/ttyS5; mkdir -p cards/2; mount --bind '{tf1.p}' mnt/mmc; mount --bind '{tf1.p}-boot' cards/boot; {second} exec setpriv --bounding-set -sys_boot,-sys_rawio,-sys_module,-sys_time chroot {R} /bin/sh -c 'export PATH=/usr/bin:/bin:/usr/sbin:/sbin; /bin/sh /mnt/mmc/dmenu.bin; echo $? > /run/ended; kill -9 -1' '''
@@ -102,14 +105,17 @@ mount --bind {port} dev/ttyS5; mkdir -p cards/2; mount --bind '{tf1.p}' mnt/mmc;
     def on(s): return s.p.poll() is None
     def procs(s):
         "programs of the handheld by name -> pid on the computer"
-        o={}
+        o={}; seen={}
         for d in glob.glob('/proc/[0-9]*'):
             try:
                 if os.readlink(d+'/root')!=R: continue
-                a=[x for x in open(d+'/cmdline').read().split('\0') if x]; 
-                for x in a[:3]:
-                    if x.endswith(('.elf','dmenu.bin','launch.sh','curl')): o[os.path.basename(x)]=int(d[6:]); break
+                a=[x for x in open(d+'/cmdline').read().split('\0') if x]
+                seen[int(d[6:])]=a,int(open(d+'/stat').read().rsplit(')',1)[1].split()[1])
             except OSError: pass
+        for p,(a,parent) in seen.items():
+            if parent in seen and seen[parent][0]==a: continue # a copy that is about to start another program, not the program itself
+            for x in a[:3]:
+                if x.endswith(('.elf','dmenu.bin','launch.sh','curl')): o[os.path.basename(x)]=p; break
         return o
     def running(s,n): return n in s.procs()
     def asleep(s):
@@ -138,7 +144,7 @@ mount --bind {port} dev/ttyS5; mkdir -p cards/2; mount --bind '{tf1.p}' mnt/mmc;
                 if f(): return True
             except (AssertionError,OSError): pass
             time.sleep(.2)
-        s.shot('timeout'); raise Exception('timeout '+what+' '+str(s.on and s.procs())+(' asleep' if s.asleep() else ' awake'))
+        s.shot('timeout'); raise Exception('timeout '+what+' '+str(s.on and s.procs())+(' asleep' if s.asleep() else ' awake')+' '+' '.join(s.ran('power')))
     def ev(s,k,v,type=1):
         code=s.K[k] if type==1 else k; os.write(s.fd['event0' if k=='POWER' else 'event1'],struct.pack('<qqHHi',0,0,type,code,v))
     def volume_key(s,*ks):

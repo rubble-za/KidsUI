@@ -88,9 +88,21 @@ nothing else. The connection isn't encrypted, so use it at home only, not on a
 public or shared Wi-Fi.
 
 
+SMOOTH STICK
+The part of the Anbernic system that reads the stick makes it snap to straight
+up, down, left and right. Smooth stick stops that, and is on by itself.
+- It changes a few numbers in the handheld's memory only. It is set again at
+  every start, and gone once the handheld is switched off.
+- To switch it off or on: adult mode, "Controls", "Smooth stick".
+- Then check the middle with "Stick calibration". If the stick drifts,
+  calibrate it.
+- If it says "Not for this handheld", or did not work last time, KidsUI leaves
+  the stick alone.
+
+
 STICK CHECK
-For a stick that snaps to straight up, down, left and right. The check only
-reads and changes nothing. It gathers what is needed to look for a cure.
+For a stick that still snaps to straight up, down, left and right. The check
+only reads and changes nothing. It shows what the stick and its driver do.
 1. Open adult mode (see below), "Controls", "Stick check", and press START.
 2. Keep your hands off the stick for a few seconds.
 3. Then roll it slowly round its edge, again and again, for 20 seconds. B stops
@@ -130,8 +142,8 @@ A opens or changes, B goes back.
 - Network and Bluetooth: Wi-Fi setup is under Network.
 - Display, System, Appearance: brightness, volume, sleep, time, colours, font.
 - Controls: the button test (press everything once, hold any button for 3
-  seconds to leave), stick calibration, for a new or drifting stick, and the
-  stick check, see above.
+  seconds to leave), stick calibration, for a new or drifting stick, the stick
+  check and smooth stick, see above.
 - Code and welcome: change the code if the kid knows about 1337, or show the
   welcome pages again.
 - In-Game: messages shown during a game.
