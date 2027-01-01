@@ -62,6 +62,8 @@ void Kids_update(SDL_Surface* screen);
 void Kids_files(SDL_Surface* screen);
 void Kids_stickCheck(SDL_Surface* screen);
 void Kids_smoothStick(SDL_Surface* screen);
+void Kids_saves(SDL_Surface* screen);
+void Kids_offerSaves(SDL_Surface* screen);	// at the first start, when the system card has saves this card lacks
 
 #ifdef __cplusplus
 }

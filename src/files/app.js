@@ -2,7 +2,7 @@
 // KidsUI File transfer page. Names from the card only ever go in as text.
 const $ = id => document.getElementById(id);
 const ROOTS = { Roms: 'Games', Bios: 'BIOS files', Saves: 'Saved games' }; // in the order Home shows them
-let path = [], entries = [], free = 0, gone = false, selected = new Set(), started = false;
+let path = [], entries = [], free = 0, gone = false, selected = new Set(), started = false, model = '';
 // tag, name, extensions. The folder of a console is "Name (TAG)"
 const CONSOLES = [['GB', 'Game Boy', 'gb'], ['GBC', 'Game Boy Color', 'gbc'], ['GBA', 'Game Boy Advance', 'gba'],
 	['FC', 'Nintendo Entertainment System', 'nes fds unf'], ['SFC', 'Super Nintendo Entertainment System', 'sfc smc'],
@@ -70,6 +70,21 @@ const MESSAGES = {
 	wrong_host: 'Use the address shown on the handheld.',
 	unauthorized: 'Sign in again.',
 	wrong_pin: 'That PIN is not right.',
+	no_saves: 'There are no saved games yet.',
+	bad: 'This is not a KidsUI backup, or it was changed.',
+	damaged: 'This backup is cut off or damaged.',
+	newer: 'This backup was made by a newer KidsUI. Update KidsUI first.',
+	safety: 'The saves on the handheld could not be copied first, so nothing was changed.',
+	nocard: 'There is no system card in the handheld, so nothing was changed.',
+	space: 'The system card is too full, so nothing was changed.',
+	room: 'Not enough space on the games card, so nothing was changed.',
+	card: 'The system card could not be written.',
+	games: 'The games card could not be written.',
+	read: 'The saved games could not be read.',
+	toobig: 'There are too many saved games.',
+	restore: 'Some saved games could not be put back.',
+	unfinished: 'An earlier restore could not be finished. Switch the handheld off and on.',
+	gone: 'Choose the backup file again.',
 	closed: 'The transfer was closed on the handheld.'
 };
 const explain = e => MESSAGES[e.error] || 'Something went wrong (' + (e.error || e.status) + ').';
@@ -137,6 +152,7 @@ async function open(to) {
 	path = to;
 	started = true;
 	free = data.free;
+	model = data.model;
 	entries = data.entries.sort(order(!to.length));
 	$('app').hidden = false;
 	draw();
@@ -648,6 +664,92 @@ addEventListener('drop', async e => {
 	catch (err) { return say('Upload', 'Some of this could not be read.'); }
 	add(out);
 });
+
+// saved games: all of them as one file to keep, and back from such a file
+$('more').addEventListener('click', async () => {
+	const what = await ask('Saved games', b => b.append(el('p', 'Keep a copy of all saved games here, or put them back from one.')),
+		[['Back up saves', 'backup', 'main'], ['Restore saves', () => { $('pickbackup').click(); return null; }], ['Cancel', null]]);
+	if (what === 'backup') backUp();
+});
+const two = n => String(n).padStart(2, '0');
+async function backUp() {
+	const title = 'Back up saves', d = new Date();
+	const suggested = ['KidsUI saves', model === 'unknown' ? '' : model.toUpperCase(), d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate())];
+	const name = await askName(title, suggested.filter(Boolean).join(' '), 'Download');
+	if (name === null) return;
+	let r, data;
+	try {
+		r = await fetch('/api/backup?name=' + enc(name));
+		data = r.ok ? await r.blob() : await r.json();
+	} catch (e) { closed(); return; }
+	if (r.status === 401) return signedOut();
+	if (!r.ok) return say(title, explain(data));
+	const a = el('a');
+	a.href = URL.createObjectURL(data);
+	a.download = name + '.zip';
+	document.body.append(a);
+	a.click();
+	a.remove();
+	setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+$('pickbackup').addEventListener('change', e => {
+	const file = e.target.files[0];
+	e.target.value = '';
+	if (file) restoreFrom(file);
+});
+async function restoreFrom(file) {
+	const title = 'Restore saves', xhr = new XMLHttpRequest();
+	let answer = null;
+	const stopped = await ask(title, (body, end) => {
+		const bar = el('progress');
+		bar.max = 1;
+		bar.value = 0;
+		body.append(el('p', 'Sending ' + file.name), bar);
+		xhr.open('PUT', '/api/restore');
+		xhr.setRequestHeader('X-KidsUI', '1');
+		xhr.upload.onprogress = e => { bar.value = e.loaded / e.total; };
+		const done = () => {
+			try { answer = JSON.parse(xhr.responseText); } catch (e) { answer = {}; }
+			answer.status = xhr.status;
+			end(false);
+		};
+		xhr.onload = xhr.onerror = done;
+		xhr.send(file);
+	}, [['Cancel', true]]);
+	if (stopped !== false) return xhr.abort();
+	if (answer.status === 401) return signedOut();
+	if (answer.status !== 200) return say(title, answer.status ? explain(answer) : 'The upload broke off.');
+	const boxes = [], notes = { new: 'not on the handheld', older: 'older on the handheld', newer: 'newer on the handheld', blocked: 'can\'t be put back' };
+	const go = await ask(title, body => {
+		body.append(el('p', 'Backup of ' + answer.date + ', ' + plural(answer.count, 'saved game') + '.'));
+		if (!answer.files.length) body.append(el('p', 'Everything is the same. There is nothing to restore.'));
+		else if (answer.same) body.append(el('p', answer.same + ' the same as on the handheld.', 'dim'));
+		const list = el('ul');
+		for (const f of answer.files) {
+			const li = el('li'), label = el('label', undefined, 'pick'), box = el('input');
+			box.type = 'checkbox';
+			box.value = f.n;
+			box.checked = f.state === 'new' || f.state === 'older';
+			box.disabled = f.state === 'blocked';
+			boxes.push(box);
+			label.append(box, el('span', f.name, 'what'), el('span', notes[f.state], f.state === 'newer' ? 'warn' : 'dim'));
+			li.append(label);
+			list.append(li);
+		}
+		body.append(list);
+	}, answer.files.length ? [['Cancel', false], ['Restore', true, 'main']] : [['OK', false, 'main']]);
+	const chosen = boxes.filter(b => b.checked).map(b => b.value);
+	if (!go || !chosen.length) {
+		try { await api('DELETE', 'restore?id=' + answer.id); } catch (e) {}
+		if (go) say(title, 'Nothing was chosen, so nothing was changed.');
+		return;
+	}
+	try {
+		const done = await api('POST', 'restore?id=' + answer.id, chosen.join(','));
+		await say(title, plural(done.restored, 'saved game') + (done.restored === 1 ? ' is' : ' are') + ' back.' + (done.kept ? ' The saves from before are kept as a backup.' : ''));
+	} catch (e) { await say(title, explain(e)); }
+	reload();
+}
 
 // start: the QR code carries the PIN after the #
 const fromCode = /^#(\d{4})$/.exec(location.hash);

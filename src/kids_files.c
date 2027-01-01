@@ -50,7 +50,9 @@ static int Kids_startServer(const char* address, const char* pin) {
 		dup2(in[0], 0);
 		dup2(out[1], 1);
 		for (int fd=3; fd<1024; fd++) close(fd); // nothing of the menu's
-		execle(KIDS_FILES_PROGRAM, "kidsui-files.elf", address, KIDS_FILES_PORT, SDCARD_PATH, (char*)NULL, env);
+		const char* model = getenv("DEVICE");
+		// the system card and the model are for the save backup
+		execle(KIDS_FILES_PROGRAM, "kidsui-files.elf", address, KIDS_FILES_PORT, SDCARD_PATH, "/mnt/mmc", model ? model : "unknown", (char*)NULL, env);
 		_exit(127);
 	}
 	close(in[0]);

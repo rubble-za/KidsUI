@@ -36,7 +36,7 @@ class ImageSource : IDisposable
     }
 }
 
-public class CardInfo { public string Id, Mark, Name, Kind; public int Number; public long Size; public bool ReadOnly; public List<CardVolume> Volumes; }
+public class CardInfo { public string Id, Mark, Name, Kind; public int Number; public long Size; public bool ReadOnly, Backup; public List<CardVolume> Volumes; }
 
 // Puts bytes that were already read back in front of a stream.
 class Joined : Stream
@@ -92,9 +92,20 @@ static class Engine
                 if (has("anbernic")) { kind = has("dmenu.bin") ? "anbernic-ready" : "anbernic"; break; }
                 if (has(".system") || has("MinUI.zip")) { kind = "kidsui"; break; }
             }
-            all.Add(new CardInfo { Id = Id(d), Mark = Mark(d, vols), Number = d.Number, Name = d.Name, Size = d.Size, ReadOnly = d.ReadOnly, Kind = kind, Volumes = vols });
+            all.Add(new CardInfo { Id = Id(d), Mark = Mark(d, vols), Number = d.Number, Name = d.Name, Size = d.Size, ReadOnly = d.ReadOnly, Kind = kind, Volumes = vols, Backup = vols.Any(v => HasBackup(v.Root)) });
         }
         return all;
+    }
+
+    // The handheld copies saved games to "KidsUI backup" on its system card. In doubt the person is warned.
+    static bool HasBackup(string root)
+    {
+        try
+        {
+            string all = Path.Combine(root, "KidsUI backup");
+            return Directory.Exists(all) && Directory.GetDirectories(all).Any(d => Directory.GetFiles(d, "*.zip").Length > 0);
+        }
+        catch (Exception e) { Log(e.ToString()); return true; }
     }
 
     public static RawDisk Find(string id, string mark)

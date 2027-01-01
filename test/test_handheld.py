@@ -10,7 +10,7 @@ def check(n,good): print('PASS' if good else 'FAIL',n,flush=True); good or fails
 def px(n): return Image.open(f'{SHOTS}/{n}.png').tobytes()
 S='.userdata/shared/'; COMBO=('L1','R2','SELECT','X')
 # the adult menu (settings.elf) from the top, as an RG40XX V shows it, and its submenus. A tool gets its own name in TOOLS
-MAIN=['lock','mode','update','files','network','bluetooth','display','system','appearance','controls','code','ingame','tools','anbernic','about']
+MAIN=['lock','mode','update','files','saves','network','bluetooth','display','system','appearance','controls','code','ingame','tools','anbernic','about']
 SUB=dict(appearance=['colours'],controls=['test','stick','check','smooth'],code=['change','welcome'])
 def top(n): return Image.open(f'{SHOTS}/{n}.png').convert('RGB').crop((0,0,640,400)) # without the button hints
 def same_top(a,b): return max(m for _,m in ImageChops.difference(top(a),top(b)).getextrema())<80
@@ -179,7 +179,7 @@ def stickfix():
     d=start(); fixed(d,b,'fix on','the start sets it'); check('the rest zones in memory are 1, and no state file is left',rests(m)==SMOOTH and not b.has(FIX)); d.close()
     d=start(); fixed(d,b,'fix on','and the next start again'); check('in the fresh memory too',rests(m)==SMOOTH); d.close()
     b.put('trying\n',FIX); d=start(); fixed(d,b,'fix skipped an earlier attempt did not finish','after an attempt that froze it is skipped'); check('memory is untouched and the handheld starts',rests(m)==STOCK and d.running('nextui.elf') and b.get(FIX)==b'trying\n'); d.close()
-    os.unlink(b.p+'/'+FIX); other=(0x500,)*2; d=start(other); fixed(d,b,'fix other','another driver is recognised'); check('untouched, and remembered',rests(m)==other and (b.get(FIX) or b'').startswith(b'other 0.3.')); d.close()
+    os.unlink(b.p+'/'+FIX); other=(0x500,)*2; d=start(other); fixed(d,b,'fix other','another driver is recognised'); check('untouched, and remembered',rests(m)==other and (b.get(FIX) or b'').startswith(('other '+re.search(r'KidsUI-([\d.]+)-',PKG)[1]+' ').encode())); d.close()
     d=start(); fixed(d,b,'fix skipped not this driver','and not looked at again'); check('the log of the run before is kept, with what was not right',b'axis 2 has 1280 as rest zone' in (b.get(FIXLOG.replace('.txt','-before.txt')) or b'')); check('memory untouched',rests(m)==STOCK)
     unlock(d); row(d,'smooth'); d.settle(); d.shot('ss_other'); d.tap('A',t=1); fixed(d,b,'fix on','TRY AGAIN looks again'); check('and sets it when it is this driver after all',rests(m)==SMOOTH and not b.has(FIX)); d.close()
 def stickmenu():
@@ -243,7 +243,7 @@ def layouts():
         unlock(d,'2468'); check('the parent\'s own code still works',d.tmp('kidsui-adult')); d.close(); d=boot(a,b); check('and it starts again',True); d.close()
     new=zipfile.ZipFile(io.BytesIO(pkg('TF2 card/MinUI.zip'))); version=new.read('.system/kidsui-version')
     check('NextUI\'s button test is not in the package',not any(n.startswith('Tools/h700/Input.pak') for n in new.namelist()))
-    for v in ('0.3.1','0.3.2','0.3.3','0.3.4','0.3.5','0.3.6','0.3.7','0.3.8','0.3.9'):
+    for v in ('0.3.1','0.3.2','0.3.3','0.3.4','0.3.5','0.3.6','0.3.7','0.3.8','0.3.9','0.3.10'):
         older=T+f'/../release/KidsUI-{v}-RG40XX.zip'
         if not os.path.exists(older) or os.path.realpath(older)==os.path.realpath(PKG): continue
         a,b=cards(); a.put(pkg('TF1 card/dmenu.bin',older),'dmenu.bin'); zipfile.ZipFile(io.BytesIO(pkg('TF2 card/MinUI.zip',older))).extractall(b.p); sh(f'chmod -R a+x {b.p}/.system {b.p}/Tools')
@@ -533,9 +533,87 @@ def keyboard():
     try: d.until(told,30,'password')
     except Exception as e: print(e,wpa()[-12:])
     check('the Wi-Fi prompt opens again and the typed password reaches Wi-Fi',told()); time.sleep(8); d.close()
+def saves():
+    "Save backup: after a game, sleep and before switching off, the adult screen, the offer on a fresh games card, File transfer"
+    a,b=cards(); d=boot(a,b); ONE='Saves/GB/Puzzle Pond.gb.sav'; TWO='Saves/GB/Rocket Rabbit.gb.sav'
+    zips=lambda: sorted(glob.glob(a.p+'/KidsUI backup/*/saves-*.zip'))
+    def inside(f=None): z=zipfile.ZipFile(f or zips()[-1]); return {n:z.read(n) for n in z.namelist()[1:]}
+    why=lambda: re.search('\nwhy (\\w+)\n',zipfile.ZipFile(zips()[-1]).read('KidsUI backup.txt').decode())[1]
+    def made(n,what):
+        try: d.until(lambda: len(zips())>=n,40,what); time.sleep(1); return len(zips())==n
+        except Exception as e: print(e); return False
+    def quit(): d.tap('MENU',t=3); d.tap('DOWN',t=1.5); d.tap('A',t=1.5); d.tap('DOWN',t=1.5); d.tap('A',t=1); d.until(lambda: not d.running('minarch.elf') and d.running('nextui.elf'),60,'quit'); d.settle()
+    def again(): d.tap('A'); d.until(lambda: d.running('minarch.elf'),30,'game'); time.sleep(6)
+    time.sleep(5); check('no saves: no backup, and nothing is made on the system card',not a.has('KidsUI backup') and not b.has(S+'kidsui-saves-failed'))
+    b.put('pond one',ONE); play(d); quit()
+    check('after quitting a game with a new save, it is on the system card',made(1,'after the game') and inside()=={ONE:b'pond one'} and why()=='game')
+    again(); quit(); time.sleep(8); check('quitting again without a change makes none',len(zips())==1)
+    b.put('rabbit',TWO); d.nap(); check('after sleep',made(2,'after sleep') and why()=='sleep' and inside()=={ONE:b'pond one',TWO:b'rabbit'})
+    b.put('pond two',ONE); d.ev('POWER',1); time.sleep(2.5); d.ev('POWER',0); d.until(lambda: not d.on,60,'power off')
+    check('before switching off',d.ran('power')==['poweroff'] and len(zips())==3 and why()=='off' and inside()[ONE]==b'pond two'); d.close()
+
+    d=boot(a,b); time.sleep(4); check('a start with nothing changed makes none',len(zips())==3)
+    unlock(d); row(d,'saves'); time.sleep(3); d.settle(); d.shot('sv_screen'); d.tap('B',t=2); d.shot('sv_menu'); check('B goes back to the menu',not d.same('sv_screen','sv_menu') and d.running('settings.elf'))
+    b.put('pond three',ONE); d.tap('A',t=1); time.sleep(3); d.settle(); d.shot('sv_newer'); check('the screen says when saves are newer than the last backup',not d.same('sv_newer','sv_screen'))
+    d.tap('A',t=1); check('BACK UP NOW',made(4,'by hand') and why()=='hand' and inside()[ONE]==b'pond three'); time.sleep(3); d.settle(); d.shot('sv_done'); check('and then says everything is backed up',not d.same('sv_done','sv_newer'))
+    b.put('pond four',ONE); os.unlink(b.p+'/'+TWO)
+    d.tap('X',t=1.5); d.settle(); d.shot('sv_list'); check('X lists the backups',not d.same('sv_list','sv_done'))
+    d.tap('A',t=1); time.sleep(3); d.settle(); d.shot('sv_summary'); d.tap('DOWN',t=1); d.shot('sv_summary_replace'); check('up and down choose what happens to newer saves',not d.same('sv_summary','sv_summary_replace')); d.tap('UP',t=1)
+    d.tap('A',t=1); time.sleep(4); d.settle(); d.shot('sv_restored'); check('keep: the missing save is back, the newer one stays',b.get(TWO)==b'rabbit' and b.get(ONE)==b'pond four')
+    safe=[z for z in zips() if 'before-restore' in z]; check('what was there is kept as a backup first',len(safe)==1 and inside(safe[0])=={ONE:b'pond four'})
+    d.tap('A',t=2); time.sleep(3); d.settle(); d.tap('X',t=1.5); d.settle(); d.shot('sv_list2'); d.tap('DOWN',t=1); d.tap('A',t=1); time.sleep(3); d.settle(); d.shot('sv_summary2'); d.tap('DOWN',t=1); d.tap('A',t=1); time.sleep(4); d.settle(); d.shot('sv_restored2')
+    check('replace: the newer one is replaced',b.get(ONE)==b'pond three' and b.get(TWO)==b'rabbit')
+    d.tap('A',t=2); time.sleep(3); d.settle(); d.tap('B',t=2); d.tap('B',t=2); in_list(d); d.close()
+
+    # File transfer: the whole backup out, and back in
+    d=boot(a,b); open(R+'/run/wifi-online','w').close(); unlock(d); row(d,'files')
+    server=lambda: d.procs().get('kidsui-files.elf')
+    def reachable():
+        try: socket.create_connection(('127.0.0.1',80),timeout=2).close(); return True
+        except OSError: return False
+    d.until(lambda: server() and reachable(),40,'file transfer')
+    pin=[v for v in open(f'/proc/{server()}/environ','rb').read().split(b'\0') if v.startswith(b'KIDSUI_PIN=')][0][11:].decode()
+    def req(method,path,body=None,cookie=None):
+        c=http.client.HTTPConnection('127.0.0.1',80,timeout=60); h={'X-KidsUI':'1'}
+        if cookie: h['Cookie']=cookie
+        c.request(method,path,body,h); r=c.getresponse(); out=(r.status,r.getheader('Set-Cookie'),r.read()); c.close(); return out
+    cookie=req('POST','/api/login',pin)[1].split(';')[0]
+    st,_,body=req('GET','/api/backup?name=my%20saves',cookie=cookie)
+    got=zipfile.ZipFile(io.BytesIO(body)) if st==200 else None
+    check('the page downloads all saves as one zip',got is not None and got.testzip() is None and got.read(ONE)==b'pond three' and got.read(TWO)==b'rabbit')
+    b.put('pond five',ONE)
+    st,_,answer=req('PUT','/api/restore',body,cookie); info=json.loads(answer); print(info)
+    check('and takes it back: the newer save is marked',st==200 and info['count']==2 and info['same']==1 and [(f['name'],f['state']) for f in info['files']]==[('GB/Puzzle Pond.gb.sav','newer')])
+    st,_,answer=req('POST','/api/restore?id='+info['id'],str(info['files'][0]['n']),cookie)
+    check('the chosen save is restored, with a copy of what was there',st==200 and json.loads(answer)=={'restored':1,'kept':True} and b.get(ONE)==b'pond three' and inside([z for z in zips() if 'before-restore' in z][-1])[ONE]==b'pond five')
+    d.tap('B',t=3); d.close()
+
+    # a fresh games card beside the old system card
+    def fresh(saved=False):
+        g=Card('tf2',1000); g.put(pkg('TF2 card/MinUI.zip'),'MinUI.zip'); add_games(g)
+        if saved: g.put('mine','Saves/GB/Puzzle Pond.gb.sav')
+        os.path.exists(a.p+'/nextui-h700.log') and os.unlink(a.p+'/nextui-h700.log')
+        d=boot(a,g,welcome=False); time.sleep(4); d.settle(); return g,d
+    mark=S+'kidsui-restore-offer'
+    g,d=fresh(); d.shot('sv_offer'); check('a fresh games card is offered the saves',g.has(mark) and d.tmp('kidsui-welcome') and not g.has(ONE))
+    d.tap('B',t=2); d.settle(); d.shot('sv_offer_no'); check('B: not now, and the welcome pages follow',not g.has(mark) and not g.has(ONE) and not d.same('sv_offer','sv_offer_no')); d.close()
+    g,d=fresh(); d.tap('A',t=1); time.sleep(5); d.settle(); d.shot('sv_offer_done'); check('A: the saves are put back',g.get(ONE) is not None and g.get(TWO)==b'rabbit')
+    d.tap('A',t=2); d.settle(); check('then the welcome pages',not g.has(mark) and d.tmp('kidsui-welcome')); through(d); d.close()
+    g,d=fresh(True); d.shot('sv_offer_none'); check('a games card with saves is not offered anything',not g.has(mark) and d.same('sv_offer_none','sv_offer_no') and g.get(ONE)==b'mine'); d.close()
+
+    # one card
+    a,_=cards(False); a.put(pkg('TF2 card/MinUI.zip'),'MinUI.zip'); add_games(a); d=boot(a,None); a.put('only one',ONE)
+    play(d); quit(); time.sleep(6); check('one card: no automatic backup',not a.has('KidsUI backup'))
+    unlock(d); row(d,'saves'); time.sleep(3); d.settle()
+    def full(): # its title is where the two-card screen has it
+        d.shot('sv_onecard'); x,y=(Image.open(f'{SHOTS}/{n}.png').convert('RGB').crop((200,80,440,122)) for n in ('sv_screen','sv_onecard')); return max(m for _,m in ImageChops.difference(x,y).getextrema())<80
+    for _ in range(2):
+        if full(): break
+        print('a press got lost or doubled in the slow emulation, opening it again',flush=True); d.tap('B',t=2); d.tap('B',t=2); in_list(d); d.tap('MENU',t=1.5); in_menu(d); row(d,'saves'); time.sleep(3); d.settle()
+    check('one card: the Save backup screen opens',full()); d.tap('A',t=2); d.tap('X',t=2); d.shot('sv_onecard2'); check('one card: the screen says why, and offers nothing else',d.same('sv_onecard','sv_onecard2') and not a.has('KidsUI backup')); d.close()
 import io
 from urllib.parse import quote
-parts=dict(install=install,welcome=welcome,colours=colours,adult=adult,controls=controls,anbernic=anbernic,updates=updates,layouts=layouts,wifi=wifi,lights=lights,stickcheck=stickcheck,stickfreeze=lambda: stickcheck(True),stickfix=stickfix,stickmenu=stickmenu,files=files,sleep=sleep,discs=discs,keyboard=keyboard)
+parts=dict(install=install,welcome=welcome,colours=colours,adult=adult,controls=controls,anbernic=anbernic,updates=updates,layouts=layouts,wifi=wifi,lights=lights,stickcheck=stickcheck,stickfreeze=lambda: stickcheck(True),stickfix=stickfix,stickmenu=stickmenu,files=files,sleep=sleep,discs=discs,keyboard=keyboard,saves=saves)
 for n in sys.argv[1:] or parts:
     print('--',n,flush=True)
     try: parts[n]()

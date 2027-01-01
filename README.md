@@ -25,7 +25,7 @@ KidsUI is used and tested on a real RG40XX V. What changed in each version is on
 
 ## For adults
 
-On the game list, hold **L1 + R2 + SELECT + X** for one second and enter the code, **1337** until you change it. That opens one menu with everything: all settings, Wi-Fi, updates, file transfer, tools, a button test and stick calibration. MENU on the game list opens it again. Sleep, switching off and "Lock now" go back to kids mode.
+On the game list, hold **L1 + R2 + SELECT + X** for one second and enter the code, **1337** until you change it. That opens one menu with everything: all settings, Wi-Fi, updates, file transfer, save backup, tools, a button test and stick calibration. MENU on the game list opens it again. Sleep, switching off and "Lock now" go back to kids mode.
 
 It is a software lock. Someone who takes the cards out can get around it.
 
@@ -36,6 +36,16 @@ It is a software lock. Someone who takes the cards out can get around it.
 3. Press **Upload** in Games. Every game goes to the folder of its console.
 
 It only runs while that screen is open, with a new PIN every time. The connection isn't encrypted, so use it at home.
+
+### Save backup
+
+With two cards, saved games are copied by themselves from the games card to the system card: after a game, when the handheld goes to sleep and before it switches off. Only when a save really changed, and every copy is checked before an older one goes. The last five are kept, and a few older ones. A save that a power cut left empty never replaces a good copy.
+
+- **Put saves back:** choose **Save backup** in the adult menu, then RESTORE. It shows the date, the number of saves and which saves on the handheld are newer, and asks. What was there before is kept as a backup first.
+- **New games card:** the first start finds the backup and offers to put the saves back.
+- **On a phone or computer, also with one card:** in File transfer, **More** downloads all saves as one file and puts them back from it.
+
+Only saves are copied: no games, settings, colours or Wi-Fi passwords. The copies are ordinary zip files in the folder `KidsUI backup` on the system card, so copy that folder to a PC before you erase that card.
 
 ### Disc games
 
@@ -70,7 +80,7 @@ You need Anbernic's own system, which you download from Anbernic, and preferably
 - **On Windows:** download `KidsUI-Wizard.exe` from the [latest release](https://github.com/rubble-za/KidsUI/releases/latest) and double-click it. It prepares the cards and installs nothing on the PC. It can erase a card, so check which one you choose.
 - **By hand:** follow [READ ME FIRST](package/READ%20ME%20FIRST.txt), which starts from muOS or Anbernic's system.
 
-With one card, only about 2 GB is left for games, so two cards are recommended for now.
+Two cards are recommended: each then holds a copy of the saved games, so one broken card loses nothing you saved. With one card there is no automatic backup, and for now only about 2 GB is left for games.
 
 ## Build
 

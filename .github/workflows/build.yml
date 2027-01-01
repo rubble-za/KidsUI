@@ -18,6 +18,8 @@ jobs:
       - run: app/build-app.sh
       - name: The file transfer server
         run: sudo python3 test/test_files.py
+      - name: The save backup
+        run: sudo python3 test/test_saves.py
       - name: One entry per disc game
         run: python3 test/test_discs.py
       - name: The stick check
@@ -48,7 +50,7 @@ jobs:
           mkdir -p t/release t/work/n; cp release/KidsUI-*.zip t/release/; cp -r private t/; cp -r work/n/splash t/work/n/
       - name: The versions before, for the upgrade tests
         run: |
-          for v in 0.3.1 0.3.2 0.3.3 0.3.4 0.3.5 0.3.6 0.3.7 0.3.8; do
+          for v in 0.3.1 0.3.2 0.3.3 0.3.4 0.3.5 0.3.6 0.3.7 0.3.8 0.3.9 0.3.10; do
             curl -fsSL -o t/release/KidsUI-$v-RG40XX.zip https://github.com/rubble-za/KidsUI/releases/download/v$v/KidsUI-$v-RG40XX.zip
           done
       - uses: actions/upload-artifact@v4
@@ -59,7 +61,7 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      matrix: {part: [install, welcome, colours, adult, controls, anbernic, updates, layouts, wifi, lights, files, sleep, discs, keyboard, stickcheck, stickfreeze, stickfix, stickmenu]}
+      matrix: {part: [install, welcome, colours, adult, controls, anbernic, updates, layouts, wifi, lights, files, sleep, discs, keyboard, stickcheck, stickfreeze, stickfix, stickmenu, saves]}
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}

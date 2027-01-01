@@ -1,7 +1,8 @@
 // KidsUI file transfer: a small web server that only runs while the "File transfer" screen is open.
-// usage: kidsui-files.elf <bind address> <port> <card root>, with the PIN in KIDSUI_PIN. See kids_files.c.
+// usage: kidsui-files.elf <bind address> <port> <card root> [<system card> <model>], with the PIN in KIDSUI_PIN. See kids_files.c.
 // Reach: only Roms, Bios and Saves under the card root. Every name is opened inside its parent folder and
-// links are never followed. stdin is a pipe from the menu: when that closes, this ends.
+// links are never followed. Backing up and restoring saves is done by saves.c, which also keeps a copy on the
+// system card before it puts anything back. stdin is a pipe from the menu: when that closes, this ends.
 // stdout tells the screen what happens, one line per change.
 #define _GNU_SOURCE
 #include <arpa/inet.h>
@@ -27,6 +28,11 @@
 #include <time.h>
 #include <unistd.h>
 #include "files_page.h" // the page, made from src/files/ by tools/embed_page.py
+#include "saves.c"
+
+#ifndef KIDSUI_VERSION
+#define KIDSUI_VERSION "dev"
+#endif
 
 #define MAX_THREADS 8
 #define HEAD_MAX 8192
@@ -48,6 +54,8 @@ static char pin[5];
 static char tokens[SESSIONS][33];
 static int token_at, wrong_tries, connected;
 static int64_t locked_until, seen_at, active_at;
+static Sv_Card saves_card = { "", "/mnt/mmc", "unknown", KIDSUI_VERSION };
+static char waiting[33]; // the backup that was sent here to be restored, in the temporary folder. Under fs
 
 ///////////////////////////////
 // small things
@@ -276,31 +284,6 @@ static int flag(Conn* c, const char* name) {
 	char value[4];
 	return param(c->query, name, value, sizeof(value))==1 && !strcmp(value,"1");
 }
-// a name the card can hold and that is not hidden: valid UTF-8 without control or FAT32 characters
-static int good_name(const char* name) {
-	const unsigned char* s = (const unsigned char*)name;
-	size_t n = strlen(name);
-	// 255 bytes is at most 255 UTF-16 units, so this covers both limits
-	if (!n || n>255 || s[0]=='.' || s[n-1]=='.' || s[n-1]==' ') return 0;
-	for (size_t i=0; i<n; ) {
-		uint32_t c = s[i], least = 0;
-		int more = 0;
-		if (c>=0x80) {
-			if (c>=0xc2 && c<=0xdf) { more = 1; c &= 0x1f; least = 0x80; }
-			else if (c>=0xe0 && c<=0xef) { more = 2; c &= 0x0f; least = 0x800; }
-			else if (c>=0xf0 && c<=0xf4) { more = 3; c &= 0x07; least = 0x10000; }
-			else return 0;
-		}
-		for (i++; more; more--, i++) {
-			if (i>=n || (s[i]&0xc0)!=0x80) return 0;
-			c = c<<6 | (s[i]&0x3f);
-		}
-		if (c<least || c>0x10ffff || (c>=0xd800 && c<=0xdfff)) return 0;
-		if (c<32 || (c>=127 && c<160) || (c<128 && strchr("/\\:*?\"<>|", c))) return 0;
-	}
-	return 1;
-}
-
 typedef struct Path { char text[MAX_PATH]; char* part[MAX_DEPTH]; int n; } Path;
 // reads the path in the query: names with / between them, the first one of the three folders. Empty is the top
 static int get_path(Conn* c, const char* name, Path* p) {
@@ -312,7 +295,7 @@ static int get_path(Conn* c, const char* name, Path* p) {
 	for (char* at=p->text; at; ) {
 		char* slash = strchr(at, '/');
 		if (slash) *slash = '\0';
-		if (p->n==MAX_DEPTH || !good_name(at)) return 0;
+		if (p->n==MAX_DEPTH || !sv_good_name(at)) return 0;
 		p->part[p->n++] = at;
 		at = slash ? slash+1 : NULL;
 	}
@@ -395,7 +378,9 @@ static void api_list(Conn* c, Path* p) {
 		if (fd<0) { fail_errno(c, error); return; }
 	}
 	Str s = {0};
-	addf(&s, "{\"free\":%llu,\"total\":%llu,\"entries\":[", (unsigned long long)v.f_bavail*v.f_frsize, (unsigned long long)v.f_blocks*v.f_frsize);
+	add(&s, "{\"model\":", 9);
+	add_json(&s, saves_card.model);
+	addf(&s, ",\"free\":%llu,\"total\":%llu,\"entries\":[", (unsigned long long)v.f_bavail*v.f_frsize, (unsigned long long)v.f_blocks*v.f_frsize);
 	int count = 0, root = 0;
 	DIR* dir = p->n ? fdopendir(fd) : NULL;
 	if (p->n && !dir) { close(fd); free(s.p); fail(c, 500, "io_error"); return; }
@@ -411,7 +396,7 @@ static void api_list(Conn* c, Path* p) {
 			name = roots[root++];
 		}
 		struct stat st;
-		if (!good_name(name)) continue;
+		if (!sv_good_name(name)) continue;
 		int k = kind(dir ? fd : root_fd, name, &st);
 		if (k!=A_FILE && k!=A_FOLDER) continue;
 		addf(&s, "%s{\"name\":", count++ ? "," : "");
@@ -422,6 +407,34 @@ static void api_list(Conn* c, Path* p) {
 	add(&s, "]}", 2);
 	json(c, 200, s.p, NULL);
 	free(s.p);
+}
+
+// as a file to keep, under this name
+static void send_file(Conn* c, int fd, long long total, const char* name) {
+	char plain[256], coded[800], extra[1200];
+	int n = 0, m = 0;
+	for (const unsigned char* s=(const unsigned char*)name; *s; s++) {
+		plain[n++] = *s<128 ? *s : '_';
+		if ((*s>='a' && *s<='z') || (*s>='A' && *s<='Z') || (*s>='0' && *s<='9') || strchr("!#$&+-.^_`|~", *s)) coded[m++] = *s;
+		else m += sprintf(coded+m, "%%%02X", *s);
+	}
+	plain[n] = coded[m] = '\0';
+	snprintf(extra, sizeof(extra), "Content-Disposition: attachment; filename=\"%s\"; filename*=UTF-8''%s\r\n", plain, coded);
+	char* buf = malloc(BUF_SIZE);
+	long long done = 0;
+	int64_t next = 0;
+	transfers++;
+	if (buf && !send_head(c->fd, 200, "application/octet-stream", total, extra)) {
+		while (done<total && !closing) {
+			ssize_t got = read(fd, buf, total-done<BUF_SIZE ? total-done : BUF_SIZE);
+			if (got<=0 || send_all(c->fd, buf, got)) break;
+			done += got;
+			if (now_ms()>=next) { say("down %lld %lld %s", done, total, name); next = now_ms()+200; }
+		}
+		if (done==total) say("done %s", name); else say("error Copying stopped");
+	}
+	transfers--;
+	free(buf);
 }
 
 static void api_download(Conn* c, Path* p) {
@@ -437,30 +450,7 @@ static void api_download(Conn* c, Path* p) {
 		fail(c, 404, "not_found");
 		return;
 	}
-	char plain[256], coded[800], extra[1200];
-	int n = 0, m = 0;
-	for (const unsigned char* s=(const unsigned char*)name; *s; s++) {
-		plain[n++] = *s<128 ? *s : '_';
-		if ((*s>='a' && *s<='z') || (*s>='A' && *s<='Z') || (*s>='0' && *s<='9') || strchr("!#$&+-.^_`|~", *s)) coded[m++] = *s;
-		else m += sprintf(coded+m, "%%%02X", *s);
-	}
-	plain[n] = coded[m] = '\0';
-	snprintf(extra, sizeof(extra), "Content-Disposition: attachment; filename=\"%s\"; filename*=UTF-8''%s\r\n", plain, coded);
-	char* buf = malloc(BUF_SIZE);
-	long long total = st.st_size, done = 0;
-	int64_t next = 0;
-	transfers++;
-	if (buf && !send_head(c->fd, 200, "application/octet-stream", total, extra)) {
-		while (done<total && !closing) {
-			ssize_t got = read(fd, buf, total-done<BUF_SIZE ? total-done : BUF_SIZE);
-			if (got<=0 || send_all(c->fd, buf, got)) break;
-			done += got;
-			if (now_ms()>=next) { say("down %lld %lld %s", done, total, name); next = now_ms()+200; }
-		}
-		if (done==total) say("done %s", name); else say("error Copying stopped");
-	}
-	transfers--;
-	free(buf);
+	send_file(c, fd, st.st_size, name);
 	close(fd);
 }
 
@@ -477,38 +467,11 @@ static int upload_fits(Conn* c, int in, const char* name, int overwrite) {
 	else return 1;
 	return 0;
 }
-static void api_upload(Conn* c, Path* p) {
-	int overwrite = flag(c,"overwrite"), parents = flag(c,"parents");
-	if (c->length<0) { fail(c, 411, "length_required"); return; }
-	if (p->n<2) { fail(c, 403, "protected"); return; }
-	const char* name = p->part[p->n-1];
-	if (!strcmp(p->part[0],"Roms") && p->n==2) { fail(c, 400, "roms_root"); return; } // the game list would not show it
-	if (c->length>MAX_FILE) { fail(c, 413, "too_big"); return; }
-	if (!room_for(c->length)) { fail(c, 507, "no_space"); say("error The card is full"); return; }
-
-	// what can be refused is refused before the file is sent. Nothing is created yet
-	int in = parent_of(p, 0);
-	if (in>=0) {
-		int fits = upload_fits(c, in, name, overwrite);
-		close(in);
-		if (!fits) return;
-	}
-	else if (!(in==-ENOENT && parents)) { fail_errno(c, -in); return; }
-
-	char part[33];
-	random_hex(part);
-	pthread_mutex_lock(&fs);
-	int fd = closing ? -1 : openat(tmp_fd, part, O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC, 0644);
-	int error = errno;
-	pthread_mutex_unlock(&fs);
-	char* buf = fd<0 ? NULL : malloc(BUF_SIZE);
-	if (!buf) {
-		if (fd>=0) { close(fd); unlinkat(tmp_fd, part, 0); }
-		fail_errno(c, error);
-		return;
-	}
-
-	transfers++;
+// takes the body of the request into fd, and closes it. Returns 1 when it broke off, error is errno of a failed write
+static int receive(Conn* c, int fd, const char* name, int* failed) {
+	char* buf = malloc(BUF_SIZE);
+	if (!buf) { close(fd); *failed = ENOMEM; return 0; }
+	int error = 0;
 	if (c->expect && !strcasecmp(c->expect,"100-continue")) send_all(c->fd, "HTTP/1.1 100 Continue\r\n\r\n", 25);
 	say("up 0 %lld %s", c->length, name);
 	long long done = 0;
@@ -543,6 +506,38 @@ static void api_upload(Conn* c, Path* p) {
 	if (!broken && !error && (fsync(fd) || fstat(fd, &st))) error = errno;
 	if (close(fd) && !error) error = errno;
 	if (!broken && !error && st.st_size!=c->length) error = EIO;
+	*failed = error;
+	return broken;
+}
+
+static void api_upload(Conn* c, Path* p) {
+	int overwrite = flag(c,"overwrite"), parents = flag(c,"parents");
+	if (c->length<0) { fail(c, 411, "length_required"); return; }
+	if (p->n<2) { fail(c, 403, "protected"); return; }
+	const char* name = p->part[p->n-1];
+	if (!strcmp(p->part[0],"Roms") && p->n==2) { fail(c, 400, "roms_root"); return; } // the game list would not show it
+	if (c->length>MAX_FILE) { fail(c, 413, "too_big"); return; }
+	if (!room_for(c->length)) { fail(c, 507, "no_space"); say("error The card is full"); return; }
+
+	// what can be refused is refused before the file is sent. Nothing is created yet
+	int in = parent_of(p, 0);
+	if (in>=0) {
+		int fits = upload_fits(c, in, name, overwrite);
+		close(in);
+		if (!fits) return;
+	}
+	else if (!(in==-ENOENT && parents)) { fail_errno(c, -in); return; }
+
+	char part[33];
+	random_hex(part);
+	pthread_mutex_lock(&fs);
+	int fd = closing ? -1 : openat(tmp_fd, part, O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC, 0644);
+	int error = errno;
+	pthread_mutex_unlock(&fs);
+	if (fd<0) { fail_errno(c, error); return; }
+
+	transfers++;
+	int broken = receive(c, fd, name, &error);
 
 	int stored = 0;
 	in = -1;
@@ -674,6 +669,182 @@ static void api_delete(Conn* c, Path* p) {
 }
 
 ///////////////////////////////
+// saved games
+
+static void fail_saves(Conn* c, const Sv_Error* e) { fail(c, 409, e->word); }
+
+// the lock shared with kidsui-saves.elf, with an interrupted restore finished first. -1: answered already
+static int saves_lock(Conn* c) {
+	int lock = sv_lock();
+	const Sv_Error* error = lock<0 ? &sv_e_games : sv_finish(&saves_card);
+	if (!error) return lock;
+	sv_unlock(lock);
+	fail_saves(c, error);
+	return -1;
+}
+
+static void api_backup(Conn* c) {
+	char name[200], file[210], part[33];
+	int got = param(c->query, "name", name, sizeof(name));
+	if (got<0) { fail(c, 400, "bad_path"); return; }
+	if (!got || !name[0]) strcpy(name, "KidsUI saves");
+	snprintf(file, sizeof(file), "%s.zip", name);
+	if (!sv_good_name(file)) { fail(c, 400, "bad_path"); return; }
+	random_hex(part);
+	int lock = saves_lock(c);
+	if (lock<0) return;
+	pthread_mutex_lock(&fs);
+	int fd = closing ? -1 : openat(tmp_fd, part, O_RDWR|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC, 0644);
+	int error = errno;
+	pthread_mutex_unlock(&fs);
+	int count = 0;
+	const Sv_Error* failed = fd<0 ? NULL : sv_download(&saves_card, fd, &count);
+	sv_unlock(lock);
+	struct stat st;
+	if (fd<0) fail_errno(c, error);
+	else if (failed) fail_saves(c, failed);
+	else if (!count) fail(c, 404, "no_saves");
+	else if (fstat(fd, &st) || lseek(fd, 0, SEEK_SET)) fail(c, 500, "io_error");
+	else send_file(c, fd, st.st_size, file);
+	if (fd>=0) { close(fd); unlinkat(tmp_fd, part, 0); }
+}
+
+// a backup is sent here, looked at, and waits for the choice of what to put back
+static void api_restore_send(Conn* c) {
+	static const char* states[] = { "new", "same", "older", "newer", "blocked" };
+	if (c->length<0) { fail(c, 411, "length_required"); return; }
+	if (c->length>SV_MAX_ZIP) { fail(c, 413, "too_big"); return; }
+	if (!room_for(c->length)) { fail(c, 507, "no_space"); say("error The card is full"); return; }
+	char part[33];
+	random_hex(part);
+	pthread_mutex_lock(&fs);
+	int fd = closing ? -1 : openat(tmp_fd, part, O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC, 0644);
+	int error = errno;
+	pthread_mutex_unlock(&fs);
+	if (fd<0) { fail_errno(c, error); return; }
+	transfers++;
+	int broken = receive(c, fd, "saved games", &error);
+	Sv_Backup b = {0};
+	Sv_State* s = NULL;
+	Str out = {0};
+	const Sv_Error* failed = NULL;
+	int keep = 0;
+	if (!broken && !error) {
+		int lock = saves_lock(c);
+		if (lock>=0) {
+			fd = openat(tmp_fd, part, O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
+			failed = fd<0 ? &sv_e_games : sv_read(fd, &b, 1);
+			if (!failed) {
+				s = calloc(b.files.n+1, sizeof(Sv_State));
+				failed = s ? sv_plan(&saves_card, &b, s) : &sv_e_memory;
+				if (!failed) {
+					pthread_mutex_lock(&fs);
+					if (waiting[0]) unlinkat(tmp_fd, waiting, 0); // one at a time
+					memcpy(waiting, part, sizeof(waiting));
+					pthread_mutex_unlock(&fs);
+					keep = 1;
+					int same = 0, count = 0;
+					for (int i=0; i<b.files.n; i++) if (!sv_rtc(b.files.f[i].path)) same += s[i].state==SV_SAME;
+					addf(&out, "{\"id\":\"%s\",\"date\":\"%s\",\"count\":%d,\"same\":%d,\"files\":[", part, b.when, sv_count(&b.files), same);
+					for (int i=0; i<b.files.n; i++) {
+						if (sv_rtc(b.files.f[i].path) || s[i].state==SV_SAME) continue;
+						addf(&out, "%s{\"n\":%d,\"state\":\"%s\",\"name\":", count++ ? "," : "", i, states[s[i].state]);
+						add_json(&out, b.files.f[i].path);
+						add(&out, "}", 1);
+					}
+					add(&out, "]}", 2);
+				}
+				sv_free_backup(&b);
+			}
+			if (fd>=0) close(fd);
+			free(s);
+			sv_unlock(lock); // before answering: the other side may be slow
+			if (failed) fail_saves(c, failed);
+			else json(c, 200, out.p, NULL);
+			free(out.p);
+		}
+		say("done saved games");
+	}
+	else {
+		if (error) fail_errno(c, error);
+		else fail(c, 400, "incomplete");
+		say("error %s", error==ENOSPC ? "The card is full" : "Copying stopped");
+	}
+	if (!keep) unlinkat(tmp_fd, part, 0);
+	transfers--;
+}
+
+// the body: the numbers of the chosen files, with commas between
+static void api_restore_go(Conn* c, const char* id) {
+	if (c->length<0) { fail(c, 411, "length_required"); return; }
+	if (c->length>SV_MAX_FILES*5) { fail(c, 400, "bad_request"); return; }
+	char* body = calloc(1, c->length+1);
+	unsigned char* pick = calloc(SV_MAX_FILES, 1);
+	if (!body || !pick) { free(body); free(pick); fail(c, 500, "io_error"); return; }
+	size_t have = c->got - c->body;
+	if ((long long)have>c->length) have = c->length;
+	memcpy(body, c->head+c->body, have);
+	while ((long long)have<c->length) {
+		ssize_t n = recv(c->fd, body+have, c->length-have, 0);
+		if (n<=0) break;
+		have += n;
+	}
+	int bad = (long long)have!=c->length;
+	for (const char* p=body; *p && !bad; ) {
+		int n = 0, digits = 0;
+		for (; *p>='0' && *p<='9' && digits<5; p++, digits++) n = n*10 + *p-'0';
+		if (!digits || n>=SV_MAX_FILES || (*p && (*p!=',' || !p[1]))) bad = 1;
+		else { pick[n] = 1; p += *p==','; }
+	}
+	int lock = bad ? -1 : saves_lock(c);
+	if (bad) fail(c, 400, "bad_request");
+	else if (lock>=0) {
+		int restored = 0, kept = 0, gone;
+		const Sv_Error* failed = NULL;
+		pthread_mutex_lock(&fs); // nothing is moved or deleted on the card meanwhile
+		int fd = closing || !waiting[0] || strcmp(id, waiting) ? -1 : openat(tmp_fd, waiting, O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
+		gone = fd<0;
+		if (!gone) {
+			transfers++;
+			say("up 0 1 saved games"); // so that closing the screen asks first
+			failed = sv_restore(&saves_card, fd, 0, pick, &restored, &kept);
+			say("done saved games");
+			transfers--;
+			close(fd);
+			if (!failed) {
+				unlinkat(tmp_fd, waiting, 0);
+				waiting[0] = '\0';
+			}
+		}
+		pthread_mutex_unlock(&fs);
+		sv_unlock(lock);
+		if (gone) fail(c, 404, "gone");
+		else if (failed) fail_saves(c, failed);
+		else {
+			char out[80];
+			snprintf(out, sizeof(out), "{\"restored\":%d,\"kept\":%s}", restored, kept ? "true" : "false");
+			json(c, 200, out, NULL);
+		}
+	}
+	free(body);
+	free(pick);
+}
+
+static void api_restore(Conn* c, int put, int post, int del) {
+	char id[40] = "";
+	if (put) { api_restore_send(c); return; }
+	if (param(c->query, "id", id, sizeof(id))!=1) { fail(c, 400, "bad_request"); return; }
+	if (post) api_restore_go(c, id);
+	else if (del) {
+		pthread_mutex_lock(&fs);
+		if (waiting[0] && !strcmp(id, waiting)) { unlinkat(tmp_fd, waiting, 0); waiting[0] = '\0'; }
+		pthread_mutex_unlock(&fs);
+		json(c, 200, "{\"ok\":true}", NULL);
+	}
+	else fail(c, 405, "method");
+}
+
+///////////////////////////////
 // signing in
 
 static int signed_in(const char* cookie) {
@@ -760,6 +931,8 @@ static void handle(Conn* c) {
 	if (!signed_in(c->cookie)) { fail(c, 401, "unauthorized"); return; }
 	if (!get && !csrf) { fail(c, 403, "forbidden"); return; }
 	seen();
+	if (!strcmp(what,"backup")) { if (get) api_backup(c); else fail(c, 405, "method"); return; } // no path in these
+	if (!strcmp(what,"restore")) { api_restore(c, put, post, del); return; }
 	Path p;
 	if (!get_path(c, !strcmp(what,"move") ? "from" : "path", &p)) { fail(c, 400, "bad_path"); return; }
 	if (!strcmp(what,"list") && get) api_list(c, &p);
@@ -856,12 +1029,14 @@ static int listen_on(const char* address, int port) {
 
 int main(int argc, char** argv) {
 	const char* given = getenv("KIDSUI_PIN");
-	if (argc!=4 || !given || strlen(given)!=4 || strspn(given,"0123456789")!=4) {
-		fprintf(stderr, "usage: KIDSUI_PIN=<4 digits> %s <address> <port> <card root>\n", argv[0]);
+	if ((argc!=4 && argc!=6) || !given || strlen(given)!=4 || strspn(given,"0123456789")!=4) {
+		fprintf(stderr, "usage: KIDSUI_PIN=<4 digits> %s <address> <port> <card root> [<system card> <model>]\n", argv[0]);
 		return 2;
 	}
 	memcpy(pin, given, 4);
 	unsetenv("KIDSUI_PIN");
+	saves_card.card = argv[3];
+	if (argc==6) { saves_card.system = argv[4]; saves_card.model = argv[5]; }
 
 	// end with the menu, however it ends
 	pid_t parent = getppid();

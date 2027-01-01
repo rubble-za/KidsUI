@@ -6,7 +6,9 @@ is on it now, do part 1. If the original Anbernic card still works, skip to part
 
 WHICH CARD IS WHICH
 TF1 = first slot, holds the system.     TF2 = second slot, holds KidsUI and games.
-Use two cards. Keep the muOS card aside untouched: it is your way back.
+Use two cards. Saved games are then copied to the system card by themselves, so
+one broken card doesn't lose them. Keep the muOS card aside untouched: it is
+your way back.
 
 
 PART 1 - PUT THE ANBERNIC SYSTEM BACK
@@ -22,7 +24,8 @@ muOS lives on the card, not in the handheld, so there is nothing to uninstall.
    for games on TF1. That is fine, because games go on TF2.
 4. Unpack the download with 7-Zip until you have an .img file.
 5. Write the .img to a spare card (16 GB or larger) with balenaEtcher or Rufus.
-   THIS ERASES THE CARD. Check the drive size before you press Flash.
+   THIS ERASES THE CARD. Check the drive size before you press Flash. If it was
+   a KidsUI system card, copy its folder "KidsUI backup" to the PC first.
    Windows may then offer to format some partitions. Always choose Cancel.
 6. Put only that card in TF1 and switch on. Leave TF2 empty. Give the first
    start a few minutes. Check the picture, buttons and sound.
@@ -88,6 +91,26 @@ nothing else. The connection isn't encrypted, so use it at home only, not on a
 public or shared Wi-Fi.
 
 
+SAVE BACKUP
+With two cards, saved games are copied from the games card (TF2) to the system
+card (TF1) by themselves: after a game, at sleep and before switching off, and
+only when a save changed. Save inside the game first, as always.
+- Adult mode, "Save backup" shows when the last copy was made. A makes one now.
+- X puts saves back. Choose a backup: it shows its date, how many saves it has,
+  and which saves on the handheld are newer. Those stay unless you choose
+  "Replace them too". The saves from before are kept as a backup first.
+- A new or erased games card: put KidsUI on it as in part 2. The first start
+  finds the backup and offers to put the saves back.
+- The last five copies are kept, and a few older ones, in the folder
+  "KidsUI backup" on TF1. Copy that folder to a PC before you erase TF1.
+- Only saved games are copied. Games, BIOS files, settings, colours and the
+  Wi-Fi password are not.
+With one card there is no second card to copy to. Use File transfer for that,
+which works with two cards as well: "More" at the top of the page, then
+"Back up saves" gives you one file to keep. "Restore saves" checks such a file,
+shows what is in it and puts back what you tick.
+
+
 SMOOTH STICK
 The part of the Anbernic system that reads the stick makes it snap to straight
 up, down, left and right. Smooth stick stops that, and is on by itself.
@@ -141,6 +164,7 @@ A opens or changes, B goes back.
 - Kids mode: off keeps the handheld unlocked until you turn it on again.
 - Updates: looks for a newer KidsUI over Wi-Fi, and installs it if you agree.
 - File transfer: add games from a phone or computer, see above.
+- Save backup: copy saved games to the system card or put them back, see above.
 - Network and Bluetooth: Wi-Fi setup is under Network.
 - Display, System, Appearance: brightness, volume, sleep, time, colours, font.
 - Controls: the button test (press everything once, hold any button for 3
@@ -170,6 +194,8 @@ IF SOMETHING GOES WRONG
   at the top level of the right partition.
 - Black screen on the stock card alone: wrong image for the model, or a bad
   write. Flash again and check H or V.
+- "Save backup" shows a line in amber: the last copy did not work, and it says
+  why. The copies from before are still there.
 - Anything else: "nextui-h700.log" on the TF1 partition and the "logs" folder in
   .userdata/h700 on TF2 show what happened.
 

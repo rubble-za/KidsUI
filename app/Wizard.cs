@@ -212,7 +212,7 @@ class Wizard : Form
     {
         Heading("How many cards will the handheld use?");
         Tiles(86, "mode1", "One card", "Not recommended yet: leaves only about 2 GB for games.", mode == "1", (Action)delegate { mode = "1"; slot = ""; action = "one-full"; card = null; },
-            "mode2", "Two cards", "Games and saves on their own card, so the system can be redone without losing them.", mode == "2", (Action)delegate { mode = "2"; slot = ""; action = ""; card = null; });
+            "mode2", "Two cards", "Games and saves on their own card, saves backed up to the system card.", mode == "2", (Action)delegate { mode = "2"; slot = ""; action = ""; card = null; });
         if (mode == "2")
         {
             Say("Which one are you preparing now?", Look.Head, Look.Ink, 6);
@@ -245,6 +245,8 @@ class Wizard : Form
         });
     }
 
+    const string BackupWarning = "This card holds the backup of your saved games, in the folder \"KidsUI backup\". Copy that folder to this PC first, or leave the games card as it is so the saves stay there.";
+
     void PickCard()
     {
         Heading("Choose the card");
@@ -264,6 +266,7 @@ class Wizard : Form
             else if (Sys && card.Size < 15000000000) { ok = false; Note("This card is too small. Use one of 16 GB or more.", Look.Bad, Look.BadBack, "bad"); }
             else if (card.Kind == "muos") Note("This looks like your muOS card. It is your way back if something goes wrong. Use a different card if you can.", Look.Warn, Look.WarnBack, "warn");
             else if (Erases && card.Kind != "blank") Note("There are files on this card. They will be erased.", Look.Warn, Look.WarnBack, "warn");
+            if (ok && Erases && card.Backup) Note(BackupWarning, Look.Warn, Look.WarnBack, "backup");
         }
         Foot(Set(Make("back", "Back", false, true, delegate { Go("Setup"); }), Make("refresh", "Refresh", false, !looking, delegate { error = ""; LookForCards(); })),
             Set(Make("next", Sys ? "Choose system" : "Review", true, ok, delegate { Go(Sys ? "System" : "Confirm"); })));
@@ -300,6 +303,7 @@ class Wizard : Form
         if (Erases)
         {
             Note("Everything on this card will be deleted and can't be recovered.", Look.Warn, Look.WarnBack, "warn");
+            if (card.Backup) Note(BackupWarning, Look.Warn, Look.WarnBack, "backup");
             Say("Type ERASE to confirm", Look.Strong, Look.Ink, 4);
             TextBox t = Add(new TextBox { Name = "word", Width = Wide, AccessibleName = "Type ERASE to confirm" }, 6);
             t.TextChanged += delegate { go.Enabled = t.Text.Trim() == "ERASE"; }; ActiveControl = t;

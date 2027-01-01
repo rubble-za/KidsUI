@@ -59,10 +59,10 @@ index 4832a26..e02bc8e 100755
  		sleep 1
  		continue
 diff --git a/skeleton/SYSTEM/h700/paks/MinUI.pak/launch.sh b/skeleton/SYSTEM/h700/paks/MinUI.pak/launch.sh
-index 192e686..1efe658 100755
+index 192e686..c721faf 100755
 --- a/skeleton/SYSTEM/h700/paks/MinUI.pak/launch.sh
 +++ b/skeleton/SYSTEM/h700/paks/MinUI.pak/launch.sh
-@@ -8,6 +8,47 @@ export PLATFORM="h700"
+@@ -8,6 +8,48 @@ export PLATFORM="h700"
  h700_mount_sdcard
  
  export SDCARD_PATH="$COMPAT_SDCARD_PATH"
@@ -90,6 +90,7 @@ index 192e686..1efe658 100755
 +	mkdir -p "$KIDS_SHARED"
 +	echo 1 > "$KIDS_SHARED/enable-kids-mode"
 +	echo 1 > "$KIDS_SHARED/kidsui-welcome"
++	echo 1 > "$KIDS_SHARED/kidsui-restore-offer" # a new games card can take the saves back from the system card
 +fi
 +rm -f /tmp/kidsui-welcome
 +[ -f "$KIDS_SHARED/kidsui-welcome" ] && echo 1 > /tmp/kidsui-welcome
@@ -110,7 +111,7 @@ index 192e686..1efe658 100755
  export BIOS_PATH="$SDCARD_PATH/Bios"
  export ROMS_PATH="$SDCARD_PATH/Roms"
  export SAVES_PATH="$SDCARD_PATH/Saves"
-@@ -50,6 +91,11 @@ mkdir -p "$LOGS_PATH"
+@@ -50,6 +92,11 @@ mkdir -p "$LOGS_PATH"
  mkdir -p "$HOOKS_PATH"
  mkdir -p "$SHARED_USERDATA_PATH/.minui"
  echo "launch: starting $(date)" > "$LAUNCH_LOG"
@@ -122,7 +123,7 @@ index 192e686..1efe658 100755
  
  . "$SYSTEM_PATH/bin/h700-device.sh"
  h700_export_device
-@@ -90,13 +136,8 @@ else
+@@ -90,13 +137,8 @@ else
  fi
  
  # wifi handling
@@ -138,7 +139,22 @@ index 192e686..1efe658 100755
  
  #######################################
  
-@@ -130,9 +171,33 @@ parse_hook_cmd() {
+@@ -110,6 +152,14 @@ fi
+ 
+ cd "$(dirname "$0")"
+ 
++# KidsUI: saves are copied to the system card, see src/saves.h. A restore cut off by a power cut is finished
++# before anything can read a save. A failure here never stops the start
++SAVES="$SYSTEM_PATH/bin/kidsui-saves.elf"
++"$SAVES" finish > /dev/null 2>&1
++nice "$SAVES" backup start > /dev/null 2>&1 &
++# before switching off it waits, but not for ever
++saves_off() { "$SAVES" backup off 20 > /dev/null 2>&1; }
++
+ #######################################
+ # Hook system
+ 
+@@ -130,9 +180,33 @@ parse_hook_cmd() {
  
  #######################################
  
@@ -172,7 +188,7 @@ index 192e686..1efe658 100755
  EXEC_PATH="/tmp/nextui_exec"
  NEXT_PATH="/tmp/next"
  touch "$EXEC_PATH" && sync
-@@ -148,7 +213,12 @@ while [ -f "$EXEC_PATH" ]; do
+@@ -148,7 +222,15 @@ while [ -f "$EXEC_PATH" ]; do
  		CMD="$(cat "$NEXT_PATH")"
  		parse_hook_cmd "$CMD"
  		"$SYSTEM_PATH/bin/run_hooks.sh" pre-launch.d
@@ -180,13 +196,33 @@ index 192e686..1efe658 100755
 +		case "$CMD" in
 +			*/Tools/*) kids_guard & GUARD=$! ;;
 +		esac
++		# KidsUI: no game or tool reads the saves while a restore is only half done
++		[ -e "$SDCARD_PATH/.kidsui-restore" ] && "$SAVES" finish > /dev/null 2>&1
  		eval "$CMD"
++		nice "$SAVES" backup game > /dev/null 2>&1 &
 +		[ -n "$GUARD" ] && kill "$GUARD" 2>/dev/null
  		"$SYSTEM_PATH/bin/run_hooks.sh" post-launch.d
  		rm -f "$NEXT_PATH"
  		# reset to performance when exiting, UI will reset to auto if needed
+@@ -156,13 +238,16 @@ while [ -f "$EXEC_PATH" ]; do
+ 	fi
+ 
+ 	if [ -f "/tmp/poweroff" ]; then
++		saves_off
+ 		poweroff_next || poweroff
+ 		exit 0
+ 	fi
+ 	if [ -f "/tmp/reboot" ]; then
++		saves_off
+ 		reboot_next || reboot
+ 		exit 0
+ 	fi
+ done
+ 
++saves_off
+ poweroff_next || poweroff
 diff --git a/workspace/all/common/api.c b/workspace/all/common/api.c
-index e107225..b168bb2 100644
+index e107225..41322ef 100644
 --- a/workspace/all/common/api.c
 +++ b/workspace/all/common/api.c
 @@ -18,6 +18,7 @@
@@ -336,7 +372,7 @@ index e107225..b168bb2 100644
  						return;
  					}
  					else
-@@ -4447,11 +4490,14 @@ static void PWR_waitForWake(void)
+@@ -4447,17 +4490,22 @@ static void PWR_waitForWake(void)
  		}
  	}
  
@@ -351,7 +387,15 @@ index e107225..b168bb2 100644
  
  	system("gametimectl.elf stop_all");
  
-@@ -4479,7 +4525,7 @@ int PWR_deepSleep(void)
+ 	GFX_clear(gfx.screen);
+ 	PAD_reset();
+ 	PWR_enterSleep();
++	// KidsUI: a running game has written its save by now. Never waited for, so waking is not held up
++	system("nice " BIN_PATH "/kidsui-saves.elf backup sleep > /dev/null 2>&1 &");
+ 	PWR_waitForWake();
+ 	PWR_exitSleep();
+ 	PAD_reset();
+@@ -4479,7 +4527,7 @@ int PWR_deepSleep(void)
  	{
  		LOG_info("suspending using platform suspend executable\n");
  
@@ -360,7 +404,7 @@ index e107225..b168bb2 100644
  		if (ret < 0)
  		{
  			LOG_error("failed to launch suspend executable: %d\n", errno);
-@@ -4595,6 +4641,9 @@ void LEDS_setProfile(int profile)
+@@ -4595,6 +4643,9 @@ void LEDS_setProfile(int profile)
  		case LIGHT_PROFILE_CHARGING:
  			new_lights = lightsCharging;
  			break;
@@ -370,7 +414,7 @@ index e107225..b168bb2 100644
  		case LIGHT_PROFILE_SLEEP:
  			new_lights = lightsSleep;
  			break;
-@@ -4630,9 +4679,11 @@ void LEDS_applyRules()
+@@ -4630,9 +4681,11 @@ void LEDS_applyRules()
  	// of LightProfile enum.
  	// e.g.
  	// - if charging and low battery, charging takes priority
@@ -385,7 +429,7 @@ index e107225..b168bb2 100644
  	}
  	// - if critical battery, critical battery takes priority over everything
  	else if (pwr.initialized && SDL_AtomicGet(&pwr.charge) < PWR_LOW_CHARGE) {
-@@ -4705,27 +4756,25 @@ void LEDS_initLeds()
+@@ -4705,27 +4758,25 @@ void LEDS_initLeds()
  		lightsOff[i].inbrightness = 0;
  
  		// LIGHT_PROFILE_LOW_BATTERY
@@ -884,7 +928,7 @@ index 82b5d4c..c4b6287 100644
  	// restore options
  	Config_load(); // before init?
 diff --git a/workspace/all/nextui/nextui.c b/workspace/all/nextui/nextui.c
-index 90c5673..4e436ab 100644
+index 90c5673..564a1a6 100644
 --- a/workspace/all/nextui/nextui.c
 +++ b/workspace/all/nextui/nextui.c
 @@ -10,6 +10,8 @@
@@ -1157,10 +1201,13 @@ index 90c5673..4e436ab 100644
  	// add a nice fade into the game switcher
  	if(currentScreen == SCREEN_GAMESWITCHER)
  		lastScreen = SCREEN_GAME;
-@@ -2323,6 +2375,11 @@ int main (int argc, char *argv[]) {
+@@ -2323,6 +2375,14 @@ int main (int argc, char *argv[]) {
  	static int globallpillW = 0;
  	SDL_UnlockMutex(animMutex);
  
++	// KidsUI: on a fresh games card, offer the saves the system card holds, before the welcome pages
++	Kids_offerSaves(screen); // returns at once unless launch.sh marked this card as fresh
++	dirty = 1;
 +	if (exists(KIDS_WELCOME_NOW) && Kids_hasWelcome()) {
 +		Kids_welcome(screen);
 +		dirty = 1;
@@ -1169,7 +1216,7 @@ index 90c5673..4e436ab 100644
  	//LOG_info("Start time time %ims\n",SDL_GetTicks());
  	while (!quit) {
  		GFX_startFrame();
-@@ -2335,6 +2392,21 @@ int main (int argc, char *argv[]) {
+@@ -2335,6 +2395,21 @@ int main (int argc, char *argv[]) {
  
  		PWR_update(&dirty, &show_setting, NULL, NULL);
  
@@ -1191,7 +1238,7 @@ index 90c5673..4e436ab 100644
  		// user-assignable buttons, handled before the per-screen input so they work
  		// from the game list, the game switcher and the quick menu alike.
  		// skipped while the brightness/volume overlay owns input, same as L1/R1 below.
-@@ -2494,17 +2566,7 @@ int main (int argc, char *argv[]) {
+@@ -2494,17 +2569,7 @@ int main (int argc, char *argv[]) {
  			}
  		}
  		else {
@@ -1210,7 +1257,7 @@ index 90c5673..4e436ab 100644
  				currentScreen = SCREEN_GAMESWITCHER;
  				switcher_selected = 0;
  				dirty = 1;
-@@ -3049,11 +3111,9 @@ int main (int argc, char *argv[]) {
+@@ -3049,11 +3114,9 @@ int main (int argc, char *argv[]) {
  
  				// buttons
  				if (show_setting && !GetHDMI()) GFX_blitHardwareHints(screen, show_setting);
@@ -1589,7 +1636,7 @@ index b17a0ca..27f6a16 100644
              // this sadly doesnt work with std::any
              // auto it = std::find(values.cbegin(), values.cend(), on_get());
 diff --git a/workspace/all/settings/settings.cpp b/workspace/all/settings/settings.cpp
-index f9f7404..3d25a2d 100644
+index f9f7404..1ec4c13 100644
 --- a/workspace/all/settings/settings.cpp
 +++ b/workspace/all/settings/settings.cpp
 @@ -8,11 +8,14 @@ extern "C"
@@ -1784,7 +1831,7 @@ index f9f7404..3d25a2d 100644
              []() -> std::any {
                  return std::string(PLAT_getModel()); }
              },
-@@ -1130,37 +1187,102 @@ int main(int argc, char *argv[])
+@@ -1130,37 +1187,103 @@ int main(int argc, char *argv[])
                  PLAT_getOsVersionInfo(osver, 128);
                  return std::string(osver); }
              },
@@ -1848,6 +1895,7 @@ index f9f7404..3d25a2d 100644
 +            }},
 +            new MenuItem{ListItemType::Button, "Updates", "Look for a newer KidsUI over Wi-Fi", makeScreenOpener(Kids_update)},
 +            new MenuItem{ListItemType::Button, "File transfer", "Add games from a phone or computer on the same Wi-Fi", makeScreenOpener(Kids_files)},
++            new MenuItem{ListItemType::Button, "Save backup", "Saved games are copied to the system card", makeScreenOpener(Kids_saves)},
          };
  
 -        if(deviceInfo.hasMuteToggle())
@@ -1905,7 +1953,7 @@ index f9f7404..3d25a2d 100644
  
          SDL_Surface* bgbmp = IMG_Load(SDCARD_PATH "/bg.png");
          SDL_Surface* convertedbg = SDL_ConvertSurfaceFormat(bgbmp, SDL_PIXELFORMAT_RGB565, 0);
-@@ -1191,6 +1313,8 @@ int main(int argc, char *argv[])
+@@ -1191,6 +1314,8 @@ int main(int argc, char *argv[])
              ctx.menu->handleInput(ctx.dirty, appQuit);
  
              PWR_update(&ctx.dirty, &ctx.show_setting, nullptr, nullptr);

@@ -2,7 +2,7 @@
 """Tests of the file transfer server (src/files.c), built for this computer with address and undefined behaviour
 checks. Standard library only, under a minute. Full-card and FAT32 checks need root, without it they are skipped.
 usage: test_files.py"""
-import os, sys, json, time, shutil, signal, socket, subprocess, tempfile, threading, http.client, re
+import os, sys, io, json, time, shutil, signal, socket, subprocess, tempfile, threading, http.client, re, zipfile
 from urllib.parse import quote
 
 T = os.path.dirname(os.path.abspath(__file__))
@@ -15,7 +15,7 @@ work = tempfile.mkdtemp(prefix='kidsui-files-')
 BIN = work + '/files'
 subprocess.run([sys.executable, T + '/../tools/embed_page.py', work], check=True)
 subprocess.run([os.environ.get('CC', 'gcc'), '-std=gnu11', '-g', '-O1', '-Wall', '-Wextra', '-Werror', '-pthread', '-fsanitize=address,undefined',
-    '-fno-sanitize-recover=all', '-I' + work, T + '/../src/files.c', '-o', BIN], check=True)
+    '-fno-sanitize-recover=all', '-DKIDSUI_TEST', '-I' + work, T + '/../src/files.c', '-o', BIN], check=True)
 PIN = '4821'
 ROOT_USER = os.geteuid() == 0
 
@@ -23,12 +23,12 @@ def free_port():
     s = socket.socket(); s.bind(('127.0.0.1', 0)); p = s.getsockname()[1]; s.close(); return p
 
 class Server:
-    def __init__(s, card, port=None, pin=PIN):
+    def __init__(s, card, port=None, pin=PIN, system=None):
         s.card = card; s.lines = []; s.log = open(work + '/server.log', 'a')
-        env = dict(os.environ, ASAN_OPTIONS='detect_leaks=0')
+        env = dict(os.environ, ASAN_OPTIONS='detect_leaks=0', KIDSUI_LOCK=work + '/lock')
         if pin is not None: env['KIDSUI_PIN'] = pin
         else: env.pop('KIDSUI_PIN', None)
-        s.p = subprocess.Popen([BIN, '127.0.0.1', str(port or free_port()), card], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=s.log, env=env)
+        s.p = subprocess.Popen([BIN, '127.0.0.1', str(port or free_port()), card, *([system, 'rg40xxv'] if system else [])], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=s.log, env=env)
         threading.Thread(target=lambda: [s.lines.append(l.decode('utf-8', 'replace').rstrip('\n')) for l in s.p.stdout], daemon=True).start()
         s.port = None
         end = time.time() + 10
@@ -330,6 +330,64 @@ def ending():
     check('both taken: it says so and ends', other.p.wait(5) != 0 and other.said('error The network port is taken'))
     s.stop(); taken.close()
 
+def saved_games():
+    card, system = new_card(), tempfile.mkdtemp(dir=work)
+    def save(name, data, when=1790000000):
+        p = f'{card}/Saves/{name}'; os.makedirs(os.path.dirname(p), exist_ok=True); open(p, 'wb').write(data); os.utime(p, (when, when))
+    s = Server(card, system=system); s.login()
+    zips = lambda: sorted(os.path.relpath(f'{d}/{f}', system) for d, _, fs in os.walk(system) for f in fs)
+    check('the list names the model, for the file name the page suggests', s.api('GET', 'list?path=')[1].get('model') == 'rg40xxv')
+    check('with no saves there is nothing to back up', s.api('GET', 'backup?name=x')[1].get('error') == 'no_saves' and temp_files(card) == [])
+    save('GB/Pond.gb.sav', b'pond one'); save('GBA/Star.gba.sav', b'star one'); save('GB/Third.gb.sav', b'third')
+    check('backup and restore need a sign-in and the header', all(s.api(m, w, cookie=False)[0] == 401 for m, w in (('GET', 'backup?name=x'), ('PUT', 'restore'), ('POST', 'restore?id=x'), ('DELETE', 'restore?id=x')))
+        and all(s.api(m, w, csrf=False)[0] == 403 for m, w in (('PUT', 'restore'), ('POST', 'restore?id=x'), ('DELETE', 'restore?id=x'))))
+    check('only the right method', s.api('PUT', 'backup')[0] == 405 and s.api('GET', 'restore?id=x')[0] == 405)
+    st, h, body = s.req('GET', '/api/backup?name=' + q('KidsUI saves RG40XXV 2027-01-01'))
+    z = zipfile.ZipFile(io.BytesIO(body)) if st == 200 else None
+    check('all saves come as one zip under that name', z is not None and z.testzip() is None and 'KidsUI%20saves%20RG40XXV%202027-01-01.zip' in h.get('Content-Disposition', '')
+        and sorted(z.namelist()) == ['KidsUI backup.txt', 'Saves/GB/Pond.gb.sav', 'Saves/GB/Third.gb.sav', 'Saves/GBA/Star.gba.sav'] and b'why computer\n' in z.read('KidsUI backup.txt'))
+    check('it leaves nothing on the card and nothing on the system card', temp_files(card) == [] and zips() == [])
+    check('a name with a path is refused', all(s.api('GET', 'backup?name=' + q(n))[0] == 400 for n in ('../x', 'a/b', '.x', 'a\\b')))
+    save('GB/Pond.gb.sav', b'pond two', 1795000000); save('GBA/Star.gba.sav', b'star old', 1780000000); os.remove(card + '/Saves/GB/Third.gb.sav')
+    st, info = s.api('PUT', 'restore', body=body)
+    files = {f['name']: f for f in info.get('files', [])}
+    check('sent back: what it holds, file by file', st == 200 and info['count'] == 3 and info['same'] == 0 and re.fullmatch(r'\d{4}-\d\d-\d\d \d\d:\d\d', info['date'])
+        and {n: f['state'] for n, f in files.items()} == {'GB/Pond.gb.sav': 'newer', 'GB/Third.gb.sav': 'new', 'GBA/Star.gba.sav': 'older'})
+    check('looking changes nothing', read(card, 'Saves/GB/Pond.gb.sav') == b'pond two' and read(card, 'Saves/GB/Third.gb.sav') is None and zips() == [] and len(temp_files(card)) == 1)
+    st, again = s.api('PUT', 'restore', body=body)
+    check('one waits at a time, the second replaces the first', st == 200 and len(temp_files(card)) == 1 and s.api('POST', 'restore?id=' + info['id'], body=b'0')[1].get('error') == 'gone')
+    check('a wrong choice is refused', all(s.api('POST', 'restore?id=' + again['id'], body=b)[0] == 400 for b in (b'x', b'1,', b'-1', b'999999', b'1;2')) and read(card, 'Saves/GB/Third.gb.sav') is None)
+    pick = ','.join(str(files[n]['n']) for n in ('GB/Third.gb.sav', 'GBA/Star.gba.sav')).encode()
+    st, done = s.api('POST', 'restore?id=' + again['id'], body=pick)
+    check('only the chosen ones come back', st == 200 and done == {'restored': 2, 'kept': True} and read(card, 'Saves/GB/Third.gb.sav') == b'third'
+        and read(card, 'Saves/GBA/Star.gba.sav') == b'star one' and read(card, 'Saves/GB/Pond.gb.sav') == b'pond two')
+    check('after a copy of what was there went to the system card', len(zips()) == 1 and zips()[0].endswith('-before-restore.zip') and zipfile.ZipFile(f'{system}/{zips()[0]}').read('Saves/GBA/Star.gba.sav') == b'star old')
+    check('and the waiting file is gone', temp_files(card) == [] and s.api('POST', 'restore?id=' + again['id'], body=b'0')[0] == 404)
+    st, info = s.api('PUT', 'restore', body=body)
+    check('dropping it', st == 200 and s.api('DELETE', 'restore?id=' + info['id'])[0] == 200 and temp_files(card) == [])
+    damaged = bytearray(body); damaged[-1] ^= 1
+    for label, data, want in (('not a zip', b'hello', 'damaged'), ('another zip', make_zip(), 'bad'), ('changed', bytes(damaged), 'damaged'), ('cut off', body[:-9], 'damaged')):
+        st, answer = s.api('PUT', 'restore', body=data)
+        check(f'{label}: refused', st == 409 and answer.get('error') in (want, 'bad', 'damaged') and temp_files(card) == [])
+    check('too big is refused before it is sent', status_of(s.raw(s.head('PUT', '/api/restore', 'Content-Length: 2000000000\r\n'))) == 413)
+    c = socket.create_connection(('127.0.0.1', s.port)); c.sendall(s.head('PUT', '/api/restore', f'Content-Length: {len(body)}\r\n') + body[:50]); c.shutdown(socket.SHUT_WR); a = c.recv(4096); c.close()
+    time.sleep(.3)
+    check('a broken off upload leaves nothing', temp_files(card) == [])
+    ident = read(card, '.userdata/shared/kidsui-card').decode().strip()
+    st, info = s.api('PUT', 'restore', body=body)
+    shutil.rmtree(f'{system}/KidsUI backup/{ident}'); open(f'{system}/KidsUI backup/{ident}', 'w').write('in the way')
+    before = tree_of(card + '/Saves')
+    st, answer = s.api('POST', 'restore?id=' + info['id'], body=str(info['files'][0]['n']).encode())
+    check('the copy of what is there fails: nothing is restored', st == 409 and answer.get('error') == 'safety' and tree_of(card + '/Saves') == before)
+    s.stop()
+    check('closing leaves nothing waiting', not os.path.exists(card + '/.kidsui-upload'))
+
+def make_zip():
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, 'w') as z: z.writestr('Saves/GB/x.sav', 'x')
+    return out.getvalue()
+def tree_of(path): return sorted((os.path.relpath(f'{d}/{f}', path), open(f'{d}/{f}', 'rb').read()) for d, _, fs in os.walk(path) for f in fs)
+
 def with_mount(name, how, run):
     at = tempfile.mkdtemp(dir=work)
     if not ROOT_USER or subprocess.run(how.format(at=at, img=work + '/' + name + '.img'), shell=True, capture_output=True).returncode:
@@ -366,7 +424,7 @@ def fat32(at): # the card's own file system
     s.stop()
 
 try:
-    for part in (signing_in, headers_and_page, paths, transfers, folders, ending):
+    for part in (signing_in, headers_and_page, paths, transfers, folders, saved_games, ending):
         print('--', part.__name__, flush=True)
         part()
     with_mount('full card', 'mount -t tmpfs -o size=56m tmpfs {at}', full_card)

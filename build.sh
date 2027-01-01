@@ -20,7 +20,7 @@ fetch "$W/libretro-common" https://github.com/libretro/libretro-common.git "$LIB
 fetch "$W/monocypher" https://github.com/LoupVaillant/Monocypher.git "$MONOCYPHER_COMMIT"
 fetch "$W/qrcodegen" https://github.com/nayuki/QR-Code-generator.git "$QRCODEGEN_COMMIT"
 for p in patches/*.patch; do git -C "$W/NextUI" apply "$ROOT/$p"; echo "applied $p"; done
-cp src/kids.h src/kids.c src/kids_screens.c src/kids_colours.c src/kids_welcome.c src/kids_update.c src/kids_files.c src/kids_stick.c src/kids_key.h src/kids_discs.h src/kids_discs.c "$W/NextUI/workspace/all/common/"; cp src/kids_menu.c "$W/NextUI/workspace/all/nextui/"
+cp src/kids.h src/kids.c src/kids_screens.c src/kids_colours.c src/kids_welcome.c src/kids_update.c src/kids_files.c src/kids_stick.c src/kids_saves.c src/kids_key.h src/kids_discs.h src/kids_discs.c "$W/NextUI/workspace/all/common/"; cp src/kids_menu.c "$W/NextUI/workspace/all/nextui/"
 
 # 2. official release: supplies the device libraries, tools and emulators
 Z="$W/$NEXTUI_ZIP"
@@ -50,7 +50,9 @@ $PY -m ziglang cc -target aarch64-linux-musl -static -Os -s src/splash.c -o "$W/
 $PY branding/make_start_file.py "$W/base/h700/dmenu.bin" "$U/workspace/h700/boot/boot.sh" "$W/out/splash" "$W/splash" "$H/dat/dmenu.bin"
 # file transfer: its own small program, with the page inside
 $PY tools/embed_page.py "$W/files"
-$PY -m ziglang cc -target aarch64-linux-musl -static -Os -s -pthread -I"$W/files" src/files.c -o "$H/bin/kidsui-files.elf"
+$PY -m ziglang cc -target aarch64-linux-musl -static -Os -s -pthread -I"$W/files" -DKIDSUI_VERSION="\"$KIDSUI_VERSION\"" src/files.c -o "$H/bin/kidsui-files.elf"
+# save backup, see src/saves.h
+$PY -m ziglang cc -target aarch64-linux-musl -static -Os -s -DKIDSUI_VERSION="\"$KIDSUI_VERSION\"" src/saves_cli.c -o "$H/bin/kidsui-saves.elf"
 # stick check and smooth stick, see src/stick.c
 $PY -m ziglang cc -target aarch64-linux-musl -static -Os -s -DKIDSUI_VERSION="\"$KIDSUI_VERSION\"" src/stick.c -o "$H/bin/kidsui-stick.elf"
 mkdir -p "$S/.system/rg35xxplus/bin" "$S/.system/rg35xxplus/paks/MinUI.pak"

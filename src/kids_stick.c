@@ -42,17 +42,18 @@ static void Kids_stickWait(SDL_Surface* screen, const char* say, const char* sma
 	GFX_flip(screen);
 }
 
-// runs the helper, with the screen kept going. Returns 1 when it ended well, with what it said in result,
-// 0 when it failed or took too long, -1 when sleep or the lock ended it
-static int Kids_runHelper(SDL_Surface* screen, char* const* argv, const char* say, const char* small, char* result, int max) {
+// runs a helper program, with the screen kept going. Returns 1 when it ended well, with what it said in result,
+// 0 when it failed or took longer than timeout, -1 when sleep or the lock ended it. Also used by the save backup
+static int Kids_runHelper(SDL_Surface* screen, const char* program, char* const* argv, const char* say, const char* small, char* result, int max, int timeout) {
 	int out[2], len = 0, dirty = 1, show_setting = 0;
+	int was_locked = Kids_isLocked(); // the offer at the first start runs while locked
 	result[0] = '\0';
 	if (pipe2(out, O_CLOEXEC)) return 0;
 	pid_t pid = fork();
 	if (!pid) {
 		dup2(out[1], 1);
 		for (int fd=3; fd<1024; fd++) close(fd); // nothing of the menu's
-		execv(KIDS_STICK_PROGRAM, argv);
+		execv(program, argv);
 		_exit(127);
 	}
 	close(out[1]);
@@ -70,18 +71,20 @@ static int Kids_runHelper(SDL_Surface* screen, char* const* argv, const char* sa
 		ssize_t n;
 		while (len<max-1 && (n = read(out[0], result+len, max-1-len))>0) len += n;
 		result[len] = '\0';
+		char rest[256]; // more than fits is dropped, or the program would wait for ever
+		while (len>=max-1 && read(out[0], rest, sizeof(rest))>0) {}
 		if (ended) {
 			kids_helper = 0;
 			done = !status; // anything else: it could not run, or not write
 			break;
 		}
-		if (SDL_GetTicks()-start>KIDS_STICK_TIMEOUT) {
+		if (SDL_GetTicks()-start>(uint32_t)timeout) {
 			Kids_stopHelper();
 			break;
 		}
 		PWR_disableAutosleep();
 		PWR_update(&dirty, &show_setting, Kids_stopHelper, Kids_afterSleep);
-		if (kids_slept || Kids_isLocked()) {
+		if (kids_slept || (!was_locked && Kids_isLocked())) {
 			Kids_stopHelper();
 			done = -1;
 			break;
@@ -202,7 +205,7 @@ static const char* Kids_stickSteps(SDL_Surface* screen, char* message, int max) 
 
 	char said[128], verdict[8] = "";
 	char* report[] = { "kidsui-stick.elf", "report", KIDS_STICK_SAMPLES, KIDS_STICK_REPORT, NULL };
-	int ran = Kids_runHelper(screen, report, "Saving the report", NULL, said, sizeof(said));
+	int ran = Kids_runHelper(screen, KIDS_STICK_PROGRAM, report, "Saving the report", NULL, said, sizeof(said), KIDS_STICK_TIMEOUT);
 	if (ran<0) return NULL;
 	if (!ran || sscanf(said, "stick %7s", verdict)!=1) {
 		snprintf(message, max, "The card could not be written.");
@@ -221,8 +224,8 @@ static const char* Kids_stickSteps(SDL_Surface* screen, char* message, int max) 
 	else if (!Kids_setMarker()) Kids_addToReport("The driver was not looked at: the card could not be written.");
 	else {
 		char* memory[] = { "kidsui-stick.elf", "memory", KIDS_STICK_REPORT, NULL };
-		ran = Kids_runHelper(screen, memory, "Looking at the stick driver",
-			"If this stays for more than two minutes, hold POWER\nuntil it switches off. The report is already saved.", said, sizeof(said));
+		ran = Kids_runHelper(screen, KIDS_STICK_PROGRAM, memory, "Looking at the stick driver",
+			"If this stays for more than two minutes, hold POWER\nuntil it switches off. The report is already saved.", said, sizeof(said), KIDS_STICK_TIMEOUT);
 		if (kids_helper<=0) Kids_clearMarker(); // it ended, so it did not freeze anything
 		if (ran<0) return NULL;
 		if (!ran || sscanf(said, "memory %15s", found)!=1) Kids_addToReport("Looking at the driver did not finish.");
@@ -293,7 +296,7 @@ static int Kids_smoothState(void) {
 static int Kids_smoothRun(SDL_Surface* screen, char* command, char* last, int max) {
 	static char said[16384];
 	char* argv[] = { "kidsui-stick.elf", command, KIDS_SMOOTH_STATE, NULL };
-	int ran = Kids_runHelper(screen, argv, "One moment", NULL, said, sizeof(said));
+	int ran = Kids_runHelper(screen, KIDS_STICK_PROGRAM, argv, "One moment", NULL, said, sizeof(said), KIDS_STICK_TIMEOUT);
 	char before[32];
 	Kids_lastLine(KIDS_SMOOTH_LOG, before, sizeof(before));
 	if (strncmp(before, "fix skipped", 11)) rename(KIDS_SMOOTH_LOG, KIDS_SMOOTH_BEFORE); // a skipped run says nothing worth keeping
