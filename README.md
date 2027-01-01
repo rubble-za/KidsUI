@@ -35,7 +35,7 @@ It is a software lock. Someone who takes the cards out can get around it.
 2. Scan the code with a phone, or type the address into a browser and enter the PIN.
 3. Press **Upload** in Games. Every game goes to the folder of its console.
 
-It only runs while that screen is open, with a new PIN every time. The connection isn't encrypted, so use it at home.
+It only runs while that screen is open, with a new PIN every time. The connection isn't encrypted, so use it at home. Chrome therefore blocks the download of single games and saves: open its list of downloads and choose "Download insecure file".
 
 ### Save backup
 
@@ -43,7 +43,7 @@ With two cards, saved games are copied by themselves from the games card to the 
 
 - **Put saves back:** choose **Save backup** in the adult menu, then RESTORE. It shows the date, the number of saves and which saves on the handheld are newer, and asks. What was there before is kept as a backup first.
 - **New games card:** the first start finds the backup and offers to put the saves back.
-- **On a phone or computer, also with one card:** in File transfer, **More** downloads all saves as one file and puts them back from it.
+- **On a phone or computer, also with one card:** in File transfer, **More** downloads all saves as one text file and puts them back from it. The file is bigger than the saves but nothing in them changes, and all of it is checked before anything is put back.
 
 Only saves are copied: no games, settings, colours or Wi-Fi passwords. The copies are ordinary zip files in the folder `KidsUI backup` on the system card, so copy that folder to a PC before you erase that card.
 

@@ -88,7 +88,8 @@ card out. Both have to be on the same Wi-Fi.
 It only runs while that screen is open: B, sleep and switching off stop it, and
 it has a new PIN every time. It reaches the Roms, Bios and Saves folders and
 nothing else. The connection isn't encrypted, so use it at home only, not on a
-public or shared Wi-Fi.
+public or shared Wi-Fi. For the same reason Chrome blocks the download of single
+games and saves: open its list of downloads and choose "Download insecure file".
 
 
 SAVE BACKUP
@@ -107,8 +108,9 @@ only when a save changed. Save inside the game first, as always.
   Wi-Fi password are not.
 With one card there is no second card to copy to. Use File transfer for that,
 which works with two cards as well: "More" at the top of the page, then
-"Back up saves" gives you one file to keep. "Restore saves" checks such a file,
-shows what is in it and puts back what you tick.
+"Back up saves" gives you one text file to keep. Don't change anything in it.
+"Restore saves" checks such a file, shows what is in it and puts back what you
+tick. The .zip files of version 0.4.0 and those on TF1 work there too.
 
 
 SMOOTH STICK

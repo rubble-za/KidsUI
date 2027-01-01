@@ -22,6 +22,9 @@
 // the data: the checker builds each header, the central directory and the end record again and compares them (DOS
 // time from gmtime of mtime), checks every SHA-256 and CRC, and that the file ends right there.
 //
+// File transfer hands it out as text, because Chrome blocks a zip from a page on plain http: a readable part, then the
+// same zip as base64 between two marked lines. Made and undone by the page, see zipToText in src/files/app.js.
+//
 // Backups are <system card>/KidsUI backup/<card id>/saves-000042.zip, or ...-000042-before-restore.zip. The card id
 // is 16 hex digits in .userdata/shared/kidsui-card on the games card.
 #ifndef KIDSUI_SAVES_H

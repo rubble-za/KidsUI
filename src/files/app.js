@@ -209,6 +209,13 @@ function draw() {
 				a.title = 'Download';
 				a.setAttribute('aria-label', 'Download ' + e.name);
 				a.append(icon('download'));
+				a.addEventListener('click', async ev => {
+					if (toldChrome || !/Chrome\//.test(navigator.userAgent) || CHROME_TAKES.test(e.name)) return;
+					ev.preventDefault();
+					toldChrome = true;
+					if (await ask('Download ' + e.name, b => b.append(el('p', 'Chrome blocks files like this one from a page without a secure connection. If it does, open the list of downloads in Chrome and choose "Download insecure file" next to it.')),
+						[['Cancel', false], ['Download', true, 'main']])) a.click();
+				});
 				acts.append(a);
 			}
 			if (!isConsole(e)) acts.append(iconButton('move', 'Move ' + e.name, () => move([e])), iconButton('rename', 'Rename ' + e.name, () => rename(e)));
@@ -222,6 +229,8 @@ function draw() {
 	picked();
 }
 // renaming or moving the folder of a console would hide its games
+const CHROME_TAKES = /\.(txt|css|json|csv|tsv|jpe?g|png|gif|tiff?|ico|webp|avif|aac|midi|ogg|wav|webm|mp[34]|m4a|flac|mpeg|mov|wmv)$/i; // on plain http
+let toldChrome = false;
 const isConsole = e => e.dir && inGames(path) && !!consoleOf(e.name);
 function picked() {
 	$('movesel').hidden = !selected.size || chosen().some(isConsole);
@@ -665,6 +674,49 @@ addEventListener('drop', async e => {
 	add(out);
 });
 
+// text backup, tested by test/test_page.mjs
+// Chrome blocks a zip from a page on plain http, and lets a .txt through. So the zip the handheld makes is kept as
+// real text: what is in it, then the same bytes as base64. The handheld only ever sees the zip, and checks all of it
+const TEXT = 'KidsUI saves as text ', BEGIN = '-----BEGIN KIDSUI SAVES-----', END = '-----END KIDSUI SAVES-----';
+const TEXT_MAX = 200e6; // more than a browser likes to hold as one text: stays a zip
+async function zipToText(zip) {
+	const h = new DataView(await zip.slice(0, 30).arrayBuffer()), at = 30 + h.getUint16(26, true);
+	const lines = (await zip.slice(at, at + h.getUint32(22, true)).text()).split('\n');
+	const value = word => (lines.find(l => l.startsWith(word + ' ')) || '').slice(word.length + 1);
+	const names = lines.slice(lines.findIndex(l => l.startsWith('saves ')) + 1, lines.lastIndexOf('end')).map(l => l.split(' ').slice(3).join(' '));
+	const out = [TEXT + '1\n\nA backup of saved games. To put them back: File transfer on the handheld, More, Restore saves.\n' +
+		'Please change nothing in this file, or it can\'t be used any more.\n\nMade: ' + value('made').split(' ').slice(1).join(' ') + '\nHandheld: ' + value('model') +
+		'\nFiles:\n' + names.map(n => '  ' + n + '\n').join('') + '\n' + BEGIN + '\n'];
+	const step = 57 * 9000; // 57 bytes make a line of 76 characters
+	for (let from = 0; from < zip.size; from += step) {
+		const bytes = new Uint8Array(await zip.slice(from, from + step).arrayBuffer());
+		let text = '';
+		for (let i = 0; i < bytes.length; i += 57) text += btoa(String.fromCharCode(...bytes.subarray(i, i + 57))) + '\n';
+		out.push(text);
+	}
+	out.push(END + '\n');
+	return new Blob(out, { type: 'text/plain' });
+}
+// the zip in a text backup, or the file itself when it is not one. Fails with the word of a message
+async function textToZip(file) {
+	const first = await file.slice(0, 40).text();
+	if (!first.startsWith(TEXT)) return file;
+	if (!/^1\r?\n/.test(first.slice(TEXT.length))) throw { error: 'newer' };
+	try {
+		const text = await file.text(), from = text.indexOf('\n' + BEGIN), to = text.indexOf('\n' + END, from);
+		if (from < 0 || to < 0) throw 0;
+		const body = text.slice(from + 1 + BEGIN.length, to).replace(/\s+/g, ''), out = [];
+		if (!body || body.length % 4) throw 0;
+		for (let i = 0; i < body.length; i += 262144) {
+			const part = atob(body.slice(i, i + 262144)), bytes = new Uint8Array(part.length);
+			for (let j = 0; j < part.length; j++) bytes[j] = part.charCodeAt(j);
+			out.push(bytes);
+		}
+		return new Blob(out);
+	} catch (e) { throw { error: 'damaged' }; }
+}
+// end of the text backup
+
 // saved games: all of them as one file to keep, and back from such a file
 $('more').addEventListener('click', async () => {
 	const what = await ask('Saved games', b => b.append(el('p', 'Keep a copy of all saved games here, or put them back from one.')),
@@ -675,8 +727,9 @@ const two = n => String(n).padStart(2, '0');
 async function backUp() {
 	const title = 'Back up saves', d = new Date();
 	const suggested = ['KidsUI saves', model === 'unknown' ? '' : model.toUpperCase(), d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate())];
-	const name = await askName(title, suggested.filter(Boolean).join(' '), 'Download');
+	let name = await askName(title, suggested.filter(Boolean).join(' '), 'Download');
 	if (name === null) return;
+	name = name.replace(/\.(txt|zip)$/i, '');
 	let r, data;
 	try {
 		r = await fetch('/api/backup?name=' + enc(name));
@@ -684,9 +737,11 @@ async function backUp() {
 	} catch (e) { closed(); return; }
 	if (r.status === 401) return signedOut();
 	if (!r.ok) return say(title, explain(data));
+	const asText = data.size <= TEXT_MAX;
+	if (asText) data = await zipToText(data);
 	const a = el('a');
 	a.href = URL.createObjectURL(data);
-	a.download = name + '.zip';
+	a.download = name + (asText ? '.txt' : '.zip');
 	document.body.append(a);
 	a.click();
 	a.remove();
@@ -699,7 +754,8 @@ $('pickbackup').addEventListener('change', e => {
 });
 async function restoreFrom(file) {
 	const title = 'Restore saves', xhr = new XMLHttpRequest();
-	let answer = null;
+	let answer = null, zip;
+	try { zip = await textToZip(file); } catch (e) { return say(title, explain(e)); }
 	const stopped = await ask(title, (body, end) => {
 		const bar = el('progress');
 		bar.max = 1;
@@ -714,7 +770,7 @@ async function restoreFrom(file) {
 			end(false);
 		};
 		xhr.onload = xhr.onerror = done;
-		xhr.send(file);
+		xhr.send(zip);
 	}, [['Cancel', true]]);
 	if (stopped !== false) return xhr.abort();
 	if (answer.status === 401) return signedOut();
