@@ -12,7 +12,6 @@ KidsUI is used and tested on a real RG40XX V. What changed in each version is on
 
 - **RG40XX H:** uses the same files, but nobody has reported trying it yet.
 - **Other Anbernic models:** not supported yet.
-- **Known problem:** the stick's driver makes it snap to straight directions. Smooth stick, on by itself, is meant to stop that and hasn't been confirmed on a real handheld yet.
 
 ## For kids
 
@@ -48,7 +47,7 @@ A short press of A types the key. Holding A for half a second types the small ch
 
 ### Smooth stick
 
-The driver that reads the stick ignores small movements for each direction on its own, which makes the stick snap to straight up, down, left and right. Smooth stick takes that away at every start and KidsUI uses a round rest zone instead. It changes a few numbers in memory only, so switching off undoes it, and it leaves a driver it does not recognise alone. **Controls**, then **Smooth stick** in the adult menu switches it off or on. Calibrate the stick afterwards. The handheld measures the stick's middle while it starts, so leave it alone then. If it drifts, restart without touching it, and calibrate if that doesn't help.
+The driver that reads the stick ignores small movements for each direction on its own, which makes the stick snap to straight up, down, left and right. Smooth stick takes that away at every start and KidsUI uses a round rest zone instead. It changes a few numbers in memory only, so switching off undoes it, and it leaves a driver it does not recognise alone. Confirmed on a real RG40XX V. **Controls**, then **Smooth stick** in the adult menu switches it off or on. Calibrate the stick afterwards. The handheld measures the stick's middle while it starts, so leave it alone then. If it drifts, restart without touching it, and calibrate if that doesn't help.
 
 ### Stick check
 
