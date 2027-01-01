@@ -35,6 +35,16 @@ mkdir -p "$R/sys/class/net/wlan0" # or wifi_init.sh waits for the radio
 # commands fail, as they did when they were missing
 cat > "$R/usr/bin/wpa_cli" <<'X'
 #!/bin/sh
+if [ -f /run/wifi-scan ] && [ ! -f /run/wifi-online ]; then # a pretend network to join, and what Wi-Fi is told is kept
+  printf '%s\n' "$*" >> /run/wpa
+  case "$*" in
+    *scan_results*) printf 'bssid / frequency / signal level / flags / ssid\n00:11:22:33:44:55\t2437\t-50\t[WPA2-PSK-CCMP][ESS]\tTest Net\n' ;;
+    *list_networks*) printf 'network id / ssid / bssid / flags\n' ;;
+    *add_network*) echo 0 ;;
+    *status*) echo wpa_state=INACTIVE ;;
+  esac
+  exit 0
+fi
 [ -f /run/wifi-online ] || exit 127
 case "$*" in *status*) printf 'wpa_state=COMPLETED\nssid=Home\nfreq=2437\n' ;; esac
 X

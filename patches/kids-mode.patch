@@ -1221,6 +1221,347 @@ index 90c5673..4e436ab 100644
  
  				if (total==0) {
  					if (stack->count>1) {
+diff --git a/workspace/all/settings/keyboardprompt.cpp b/workspace/all/settings/keyboardprompt.cpp
+index 161af21..9bbcd68 100644
+--- a/workspace/all/settings/keyboardprompt.cpp
++++ b/workspace/all/settings/keyboardprompt.cpp
+@@ -1,7 +1,16 @@
+ #include "keyboardprompt.hpp"
+ 
++#include <cctype>
++
+ constexpr int keyboardRows = 5;
+ constexpr int keyboardColumns = 14;
++constexpr Uint32 keyHoldMs = 500; // A held this long types the key's second character
++// KidsUI: where the corner character goes, and how far the main one makes room for it, in pixels
++constexpr int cornerRight = 1;
++constexpr int cornerTop = -2; // the glyph surface has empty space above
++constexpr int cornerMainLeft = 7;
++constexpr int cornerMainDown = 3;
++
+ // keyboard_layout_lowercase is the default keyboard layout
+ KeyboardLayout keyboardLayoutLowercase = {
+     {"`", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=", "\0"},
+@@ -28,6 +37,16 @@ KeyboardLayout keyboardLayoutSpecial = {
+     {"°", "•", "·", "†", "‡", "¬", "¦", "¡", "\0", "\0", "\0", "\0", "\0", "\0"},
+     {"shift", "space", "enter", "\0", "\0", "\0", "\0", "\0", "\0", "\0", "\0", "\0", "\0", "\0"}};
+ 
++// KidsUI: what holding A types, the same place in the other of the small and capital layouts. Empty if nothing else
++static std::string secondKey(int layout, int row, int col)
++{
++    if (layout > 1)
++        return "";
++    const auto &here = (layout == 0 ? keyboardLayoutLowercase : keyboardLayoutUppercase)[row][col];
++    const auto &there = (layout == 0 ? keyboardLayoutUppercase : keyboardLayoutLowercase)[row][col];
++    return there == here ? "" : there;
++}
++
+ KeyboardPrompt::KeyboardPrompt(const std::string &title, MenuListCallback on_confirm)
+     : MenuList(MenuItemType::Custom, title, {}, nullptr, on_confirm)
+ {
+@@ -55,50 +74,119 @@ void KeyboardPrompt::drawCustom(SDL_Surface *surface, const SDL_Rect &dst, const
+ 
+ InputReactionHint KeyboardPrompt::handleInput(int &dirty, int &quit)
+ {
+-    if (PAD_justPressed(BTN_Y))
++    // KidsUI: Y and MENU leave the same way, and nothing else pressed in this frame is typed
++    if (PAD_justPressed(BTN_Y) || PAD_justPressed(BTN_MENU))
+     {
+-        state.keyboard.final_text = state.keyboard.initial_text;
+-        state.quitting = true;
+-        state.exit_code = ExitCode::CancelButton;
+-        state.redraw = true;
+-        // why is this branch not exiting?
+-    }
+-
+-    if (PAD_justPressed(BTN_MENU))
+-    {
+-        state.keyboard.final_text = state.keyboard.initial_text;
+-        state.redraw = false;
+-        state.quitting = true;
+-        state.exit_code = ExitCode::MenuButton;
+-
+-        // todo: update quit and dirty flags
++        state.keyboard.current_text = state.keyboard.initial_text;
++        leave();
++        dirty = 1;
++        quit = 1;
+         return InputReactionHint::Exit;
+     }
+ 
+     handleKeyboardInput(state);
+     dirty |= state.redraw;
+-    quit |= state.quitting;
+ 
+-    if (state.exit_code == ExitCode::CancelButton) {
+-        return InputReactionHint::Exit;
++    if (state.exit_code != ExitCode::Success)
++        return InputReactionHint::NoOp;
++
++    quit = 1;
++    MenuItem tmp{ListItemType::Button, state.keyboard.final_text, ""};
++    leave(); // before on_confirm, this object is used again
++    if (on_confirm)
++        return on_confirm(tmp);
++    return InputReactionHint::Exit;
++}
++
++// KidsUI: the prompt is reused, so nothing of this visit may stay behind
++void KeyboardPrompt::leave()
++{
++    state.quitting = false;
++    state.exit_code = ExitCode::Uninitialized;
++    state.keyboard.a_down = state.keyboard.a_done = false;
++    if (state.keyboard.shift_once)
++        state.keyboard.layout = 0;
++    state.keyboard.shift_once = false;
++}
++
++void KeyboardPrompt::confirm(AppState &state)
++{
++    state.keyboard.final_text = state.keyboard.current_text;
++    state.redraw = true;
++    state.quitting = true;
++    state.exit_code = ExitCode::Success;
++}
++
++void KeyboardPrompt::pressKey(AppState &state, bool second)
++{
++    auto &kb = state.keyboard;
++    // a copy, because the layout may change below
++    const std::string key = second ? secondKey(kb.layout, kb.row, kb.col) : getCurrentLayout(state)[kb.row][kb.col];
++    if (key.empty())
++        return;
++    state.redraw = true;
++
++    if (key == "shift")
++    {
++        kb.layout = (kb.layout + 1) % 3;
++        kb.shift_once = kb.layout == 1;
++        cursorRescue(state, getCurrentLayout(state), keyboardRows);
+     }
+-    else if (state.exit_code == ExitCode::Success) {
+-        if(on_confirm) {
+-            MenuItem tmp{ListItemType::Button, state.keyboard.final_text, ""};
+-            return on_confirm(tmp);
+-        }
+-        return InputReactionHint::Exit;
++    else if (key == "enter")
++    {
++        confirm(state);
+     }
+-    else {
+-        return InputReactionHint::NoOp;
++    else
++    {
++        kb.current_text.append(key == "space" ? " " : key);
++        if (kb.shift_once) // the shift key is for one character
++        {
++            kb.layout = 0;
++            kb.shift_once = false;
++        }
+     }
+ }
+ 
+ void KeyboardPrompt::handleKeyboardInput(AppState &state)
+ {
+-    // redraw unless a key was not pressed (preserve pending redraws e.g. from setInitialText)
+-    bool was_dirty = state.redraw;
+-    state.redraw = true;
++    auto &kb = state.keyboard;
++
++    // KidsUI: A types when it is let go, so that holding it can type the second character instead.
++    // A press and its release can both arrive in one frame
++    if (kb.a_down && PAD_justReleased(BTN_A))
++    {
++        if (!kb.a_done)
++            pressKey(state, false);
++        kb.a_down = false;
++    }
++    else if (kb.a_down && !PAD_isPressed(BTN_A))
++    {
++        kb.a_down = false; // sleep forgets the buttons without a release
++    }
++    if (PAD_justPressed(BTN_A))
++    {
++        if (PAD_isPressed(BTN_A))
++        {
++            kb.a_down = true;
++            kb.a_done = false;
++            kb.a_since = SDL_GetTicks();
++        }
++        else
++        {
++            pressKey(state, false);
++        }
++    }
++    if (kb.a_down)
++    {
++        if (!kb.a_done && SDL_GetTicks() - kb.a_since >= keyHoldMs && !secondKey(kb.layout, kb.row, kb.col).empty())
++        {
++            pressKey(state, true);
++            kb.a_done = true;
++        }
++        return; // the other buttons wait while A is held
++    }
++    if (state.quitting)
++        return;
+ 
+     // track current keyboard layout
+     const auto &currentLayout = getCurrentLayout(state);
+@@ -179,55 +267,28 @@ void KeyboardPrompt::handleKeyboardInput(AppState &state)
+     }
+     else if (PAD_justPressed(BTN_X))
+     {
+-        state.keyboard.final_text = state.keyboard.current_text;
+-        state.keyboard.display = !state.keyboard.display;
+-        state.redraw = true;
+-        state.quitting = true;
+-        state.exit_code = ExitCode::Success;
++        confirm(state);
+     }
+-    else if (PAD_justPressed(BTN_B))
++    else if ((PAD_justPressed(BTN_B) || PAD_justRepeated(BTN_B)) && !state.keyboard.current_text.empty())
+     {
+-        if (!state.keyboard.current_text.empty())
+-            state.keyboard.current_text.pop_back();
+-    }
+-    else if (PAD_justPressed(BTN_A))
+-    {
+-        const auto &key = currentLayout.at(state.keyboard.row).at(state.keyboard.col);
+-
+-        if (!key.empty())
+-        {
+-            if (key == "shift")
+-            {
+-                state.keyboard.layout = (state.keyboard.layout + 1) % 3;
+-            }
+-            else if (key == "space")
+-            {
+-                state.keyboard.current_text.append(" ");
+-            }
+-            else if (key == "enter")
+-            {
+-                state.keyboard.final_text = state.keyboard.current_text;
+-                state.keyboard.display = !state.keyboard.display;
+-                state.quitting = true;
+-                state.exit_code = ExitCode::Success;
+-            }
+-            else
+-            {
+-                state.keyboard.current_text.append(key);
+-            }
+-        }
++        // KidsUI: a whole character, UTF-8 continuation bytes first
++        auto &text = state.keyboard.current_text;
++        while (text.size() > 1 && (text.back() & 0xC0) == 0x80)
++            text.pop_back();
++        text.pop_back();
+     }
+     else if (PAD_justPressed(BTN_SELECT))
+     {
+         state.keyboard.layout = (state.keyboard.layout + 1) % 3;
++        state.keyboard.shift_once = false;
+         const auto& nextLayout = getCurrentLayout(state);
+         cursorRescue(state, nextLayout, max_row);
+     }
+     else
+     {
+-        // do not redraw if no key was pressed (but preserve pending redraws)
+-        state.redraw = was_dirty;
++        return;
+     }
++    state.redraw = true;
+ }
+ 
+ void KeyboardPrompt::cursorRescue(AppState &state, const KeyboardLayout &currentLayout, int num_rows)
+@@ -438,8 +499,47 @@ void KeyboardPrompt::drawKeyboard(SDL_Surface *screen, const AppState &state)
+                 key_text->w,
+                 key_text->h};
+ 
++            // KidsUI: a sign or digit that holding A types goes in the top right corner. Letters would only clutter
++            const std::string second = secondKey(state.keyboard.layout, row, col);
++            SDL_Surface *corner = NULL;
++            if (second.size() == 1 && !std::isalpha((unsigned char)second[0]))
++                corner = TTF_RenderUTF8_Blended(font.tiny, second.c_str(),
++                    (row == state.keyboard.row && col == state.keyboard.col) ? COLOR_BLACK : COLOR_GRAY);
++            if (corner)
++            {
++                text_pos.x -= cornerMainLeft;
++                text_pos.y += cornerMainDown;
++            }
++
+             SDL_BlitSurface(key_text, NULL, screen, &text_pos);
+             SDL_FreeSurface(key_text);
++
++            if (corner)
++            {
++                SDL_Rect corner_pos = {
++                    key_pos.x + current_key_width - corner->w - cornerRight,
++                    key_pos.y + cornerTop,
++                    corner->w,
++                    corner->h};
++                SDL_BlitSurface(corner, NULL, screen, &corner_pos);
++                SDL_FreeSurface(corner);
++            }
++        }
++    }
++
++    // KidsUI: say what holding A does, in the gap between the text and the keys
++    if (state.keyboard.layout < 2)
++    {
++        SDL_Surface *hint = TTF_RenderUTF8_Blended(font.tiny, state.keyboard.layout == 0
++            ? "Hold A: capital letter or corner character"
++            : "Hold A: small letter or corner character", COLOR_GRAY);
++        if (hint)
++        {
++            int gap_y = input_bg.y + input_bg.h;
++            SDL_Rect hint_pos = {(screen->w - hint->w) / 2, gap_y + (start_y - gap_y - hint->h) / 2, hint->w, hint->h};
++            SDL_BlitSurface(hint, NULL, screen, &hint_pos);
++            SDL_FreeSurface(hint);
+         }
+     }
++    SDL_FreeSurface(input_placeholder);
+ }
+diff --git a/workspace/all/settings/keyboardprompt.hpp b/workspace/all/settings/keyboardprompt.hpp
+index aec164b..6272c80 100644
+--- a/workspace/all/settings/keyboardprompt.hpp
++++ b/workspace/all/settings/keyboardprompt.hpp
+@@ -48,6 +48,10 @@ struct KeyboardState
+     std::string initial_text; // the initial value of the text on keyboard entry
+     std::string final_text;   // the final value of the text on keyboard exit
+     std::string title;        // the title of the keyboard
++    bool a_down = false;      // KidsUI: A was pressed here and is still held
++    bool a_done = false;      // this hold has typed its character
++    Uint32 a_since = 0;       // when A was pressed
++    bool shift_once = false;  // the shift key's capitals, for one character
+ };
+ 
+ // AppState holds the current state of the application
+@@ -80,6 +84,7 @@ public:
+         state.exit_code = ExitCode::Uninitialized;
+         state.keyboard.initial_text = text;
+         state.keyboard.current_text = text;
++        state.keyboard.a_down = state.keyboard.a_done = state.keyboard.shift_once = false;
+         state.redraw = true;
+     }
+ 
+@@ -87,6 +92,15 @@ private:
+     // handle_keyboard_input interprets keyboard input events and mutates app state
+     void handleKeyboardInput(AppState &state);
+ 
++    // KidsUI: types the key under the cursor, or its second character
++    void pressKey(AppState &state, bool second);
++
++    // leaves with the text as the answer
++    void confirm(AppState &state);
++
++    // resets what one visit leaves behind
++    void leave();
++
+     // cursor_rescue ensures the cursor lands on a valid key and doesn't get lost in empty space
+     void cursorRescue(AppState &state, const KeyboardLayout& current_layout, int num_rows);
+ 
 diff --git a/workspace/all/settings/menu.cpp b/workspace/all/settings/menu.cpp
 index b17a0ca..27f6a16 100644
 --- a/workspace/all/settings/menu.cpp

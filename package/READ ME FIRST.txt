@@ -92,6 +92,15 @@ COLOURS
 MENU on the game list opens the colour picker. Kids can use it too.
 
 
+TYPING
+For the Wi-Fi password and RetroAchievements, there is a keyboard on screen.
+- A short press of A types the key.
+- Holding A types the small character in its corner, or a capital letter.
+- Shift is for one character. SELECT switches between small letters, capitals
+  and more signs.
+- B deletes, hold it to delete more. X is done, Y leaves.
+
+
 ADULT MODE
 On the game list, hold L1 + R2 + SELECT + X together for one second.
 Enter the code: 1337. Up and down change a digit, left and right move, A confirms.

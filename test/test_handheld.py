@@ -23,6 +23,7 @@ def boot(a,b,welcome=True,**k):
     return d
 def through(d):
     for _ in range(3): d.tap('A',t=1.5)
+    if d.tmp('kidsui-welcome'): print('a press got lost in the slow emulation, A again',flush=True); d.tap('A',t=1.5)
     d.until(lambda: not d.tmp('kidsui-welcome'),10,'welcome'); d.settle()
 def code(d,c='1337',send=True):
     for i,ch in enumerate(c):
@@ -31,9 +32,9 @@ def code(d,c='1337',send=True):
     if send: d.tap('A',t=1.5)
 def in_menu(d): d.until(lambda: d.running('settings.elf'),30,'menu'); d.settle()
 def in_list(d): d.until(lambda: not d.running('settings.elf') and d.running('nextui.elf'),30,'list'); d.settle()
-def unlock(d):
-    d.combo(*COMBO); code(d); time.sleep(1)
-    if not d.tmp('kidsui-adult'): print('a press got lost in the slow emulation, typing the code again',flush=True); code(d)
+def unlock(d,c='1337'):
+    d.combo(*COMBO); code(d,c); time.sleep(1)
+    if not d.tmp('kidsui-adult'): print('a press got lost in the slow emulation, typing the code again',flush=True); code(d,c)
     d.until(lambda: d.tmp('kidsui-adult'),5,'unlock'); in_menu(d)
 def pick(d,i):
     for _ in range(i): d.tap('DOWN',t=.3)
@@ -153,16 +154,16 @@ def layouts():
     if os.path.exists(old):
         a,b=cards(); a.put(pkg('TF1 card/dmenu.bin',old),'dmenu.bin'); z=zipfile.ZipFile(io.BytesIO(pkg('TF2 card/MinUI.zip',old))); z.extractall(b.p); sh(f'chmod -R a+x {b.p}/.system'); b.put('2468',S+'kidsui-code.txt'); b.put('mine','Saves/GB/Puzzle Pond.sav')
         d=boot(a,b); d.shot('o_first'); check('a 0.2 card upgrades with only the games card changed',a.get('dmenu.bin')==pkg('TF1 card/dmenu.bin') and open(a.p+'-boot/bootlogo.bmp','rb').read()==open(W+'/n/splash/bootlogo.bmp','rb').read() and b.has('.system/h700') and b.has(S+'enable-kids-mode')); time.sleep(3); check('old parts are removed, code and saves stay',not b.has('.system/rg35xxplus') and b.get(S+'kidsui-code.txt')==b'2468' and b.get('Saves/GB/Puzzle Pond.sav')==b'mine')
-        d.combo(*COMBO); code(d,'2468'); check('the parent\'s own code still works',d.tmp('kidsui-adult')); d.close(); d=boot(a,b); check('and it starts again',True); d.close()
+        unlock(d,'2468'); check('the parent\'s own code still works',d.tmp('kidsui-adult')); d.close(); d=boot(a,b); check('and it starts again',True); d.close()
     new=zipfile.ZipFile(io.BytesIO(pkg('TF2 card/MinUI.zip'))); version=new.read('.system/kidsui-version')
     check('NextUI\'s button test is not in the package',not any(n.startswith('Tools/h700/Input.pak') for n in new.namelist()))
-    for v in ('0.3.1','0.3.2','0.3.3','0.3.4','0.3.5'):
+    for v in ('0.3.1','0.3.2','0.3.3','0.3.4','0.3.5','0.3.6'):
         older=T+f'/../release/KidsUI-{v}-RG40XX.zip'
         if not os.path.exists(older) or os.path.realpath(older)==os.path.realpath(PKG): continue
         a,b=cards(); a.put(pkg('TF1 card/dmenu.bin',older),'dmenu.bin'); zipfile.ZipFile(io.BytesIO(pkg('TF2 card/MinUI.zip',older))).extractall(b.p); sh(f'chmod -R a+x {b.p}/.system {b.p}/Tools')
         b.put(v+'\n',S+'kidsui-version'); b.put('1',S+'enable-kids-mode'); b.put('2468',S+'kidsui-code.txt')
         d=boot(a,b); check(f'a {v} card upgrades',b.get('.system/kidsui-version')==version and b.get(S+'kidsui-version')==version and not b.has('MinUI.zip')); check('NextUI\'s button test is removed',not b.has('Tools/h700/Input.pak')); check('kids mode and the code are kept',b.has(S+'enable-kids-mode') and b.get(S+'kidsui-code.txt')==b'2468' and b'kidsui-tool' in b.get('Tools/h700/Settings.pak/launch.sh'))
-        d.combo(*COMBO); code(d,'2468'); in_menu(d); check('and the code opens the adult menu',d.tmp('kidsui-adult')); d.close()
+        unlock(d,'2468'); check('and the code opens the adult menu',d.tmp('kidsui-adult')); d.close()
 def wifi():
     a,b=cards(); conf='.userdata/h700/wifi/wpa_supplicant.conf'; net=b'ctrl_interface=/tmp/wifi/sockets\nnetwork={\n\tssid="Home"\n\tpsk="not a real one"\n}\n'; b.put(net,conf)
     def last(v): # what Wi-Fi was last told
@@ -366,9 +367,89 @@ def discs():
     check('a recent track becomes its .cue, once, and two .m3u games in a folder both stay',kept==[path(n) for n in ('Beta Quest.cue','Gamma Saga.m3u','Theta.m3u')])
     go('A'); d.shot('d_recent'); d.tap('A',t=1); check('and it starts from Recently Played',started().endswith('/Beta Quest.cue') and shows(BLUE,'d_from_recent')); leave() # a key pressed while it loads is lost
     go('DOWN'); d.tap('A',t=1); check('so does the .m3u game',started().endswith('/Gamma Saga (Disc 1).cue')); d.close()
+class Keys:
+    "where the cursor of the on-screen keyboard is, moved by the rules of keyboardprompt.cpp. Keys are named by what is on them"
+    LAYOUTS=[[list(r) for r in rows]+[['shift','space','enter']] for rows in (('`1234567890-=','qwertyuiop[]\\',"asdfghjkl;'",'zxcvbnm,./'),
+        ('~!@#$%^&*()_+','QWERTYUIOP{}|','ASDFGHJKL:"','ZXCVBNM<>?'),('~!@#$%^&*()_+','{}|\\<>?";:[]\\','±§¶©®™€£¥¢¤','°•·†‡¬¦¡'))]
+    def __init__(s,d): s.d=d; s.row=s.col=s.layout=0; s.once=False
+    def line(s,r): return s.LAYOUTS[s.layout][r]
+    def move(s,k):
+        r,c=s.row,s.col; n=len(s.line(r)); offset=lambda a,b: int((len(s.line(b))-len(s.line(a)))/2) # towards zero, as in C
+        leave=lambda o: o-1 if c==0 else o+1 if c==2 else o; enter=lambda o,m: o-1 if c>m else o+1 if c<m else o
+        if k=='LEFT': c=c-1 if c>0 else n-1
+        elif k=='RIGHT': c=c+1 if c+1<n else 0
+        elif k=='UP':
+            if r>0: o=offset(r,r-1); c+=leave(o) if r==4 else o; r-=1
+            else: m=(n-1)//2; o=offset(0,4); c+=o if n%2==0 and c==m-1 else enter(o,m); r=4
+        elif r<4: m=(n-1)//2; o=offset(r,r+1); c+=enter(o,m) if r+1==4 and (c>m or (n%2 and c<m)) else o; r+=1
+        else: c+=leave(offset(4,0)); r=0
+        s.row,s.col=r,max(0,min(c,len(s.line(r))-1))
+        for _ in range(4): # NextUI drops a press that starts and ends in one slow frame, so look where the cursor is
+            s.d.tap(k,hold=.1,t=.1); e=time.time()+1.5 # held for .3 it would repeat
+            while time.time()<e:
+                if s.here(): return
+                time.sleep(.1)
+            print('pressed again:',k,flush=True)
+        raise Exception(f'the cursor is not on {s.line(s.row)[s.col]}')
+    def here(s):
+        "the key under the cursor is white on the screen: look at its lower left corner"
+        s.d.shot('now'); i=Image.open(SHOTS+'/now.png').convert('RGB'); n=len(s.line(s.row)); w=96 if s.row==4 else 40
+        return i.getpixel(((i.width-n*w-(n-1)*5)//2+s.col*(w+5)+2,160+s.row*45+37))==(255,255,255)
+    def go(s,key):
+        r,c=next((r,l.index(key)) for r,l in enumerate(s.LAYOUTS[s.layout]) if key in l)
+        while s.row!=r: s.move('DOWN' if (r-s.row)%5<=2 else 'UP')
+        n=len(s.line(r)); right=(c-s.col)%n
+        for _ in range(min(right,n-right)): s.move('RIGHT' if right<=n-right else 'LEFT')
+        assert s.col==c,(key,s.row,s.col)
+    def short(s,key,hold=.12):
+        s.go(key); s.d.tap('A',hold=hold,t=.5)
+        if key=='shift': s.layout=(s.layout+1)%3; s.once=s.layout==1
+        elif key!='enter' and s.once: s.layout=0; s.once=False
+    def long(s,key,hold=1.1): s.short(key,hold)
+    def select(s): s.d.tap('SELECT',t=.5); s.layout=(s.layout+1)%3; s.once=False; s.col=min(s.col,len(s.line(s.row))-1)
+def keyboard():
+    "the on-screen keyboard: short and held A, shift, delete, leaving. And a Wi-Fi password, for a pretend network"
+    a,b=cards(); d=boot(a,b); unlock(d); row(d,'ingame'); pick(d,1); d.tap('DOWN',t=.5); k=Keys(d)
+    def saved(want,key='raUsername'):
+        get=lambda: re.findall(f'^{key}=(.*)$'.encode(),b.get(S+'minuisettings.txt') or b'',re.M); e=time.time()+5
+        while get()!=[want.encode()] and time.time()<e: time.sleep(.2)
+        if get()!=[want.encode()]: print('wanted',want.encode(),'got',get(),flush=True)
+        return get()==[want.encode()]
+    def again(): d.tap('A',t=1.5)
+    def done(): d.tap('X',t=1.5)
+    def hold(key,sec): d.ev(key,1); time.sleep(sec); d.ev(key,0); time.sleep(1)
+    hold('A',1.5); d.settle(); done(); check('A still held from opening the keyboard types nothing',saved(''))
+    again(); k.go('4'); d.settle(); d.shot('kb_lower'); k.short('q'); k.short('5'); k.short('-'); done(); check('a short press types the letter, digit or sign on the key',saved('q5-'))
+    again(); k.long('q'); k.long('4'); k.long('-'); done(); check('holding A types the capital letter or the corner character',saved('q5-Q$_'))
+    again(); k.long('e',2.5); done(); check('one hold types one character, and letting go adds nothing',saved('q5-Q$_E'))
+    again(); k.go('w'); d.settle(); d.shot('kb_before'); d.ev('A',1); time.sleep(1.5); d.shot('kb_held'); d.ev('A',0); time.sleep(1); done(); check('the second character shows while A is still held',not d.same('kb_before','kb_held') and saved('q5-Q$_EW'))
+    again(); k.go('r'); d.ev('A',1); time.sleep(1); d.tap('RIGHT',hold=.1,t=.2); d.tap('DOWN',hold=.1,t=.2); d.ev('A',0); time.sleep(.5); d.tap('A',hold=.12,t=.5); done(); check('the D-pad does not move the cursor while A is held',saved('q5-Q$_EWRr'))
+    again(); k.short('shift'); k.short('A'); k.short('b'); done(); check('shift is for one character, then the letters are small again',saved('q5-Q$_EWRrAb'))
+    again(); k.short('shift'); k.long('G'); k.short('h'); done(); check('after shift, holding A gives the small letter and shift is off',saved('q5-Q$_EWRrAbgh'))
+    again(); k.select(); d.settle(); d.shot('kb_upper'); k.short('C'); k.short('D'); done(); check('capitals chosen with SELECT stay for more than one character',saved('q5-Q$_EWRrAbghCD'))
+    again(); k.select(); d.settle(); d.shot('kb_special'); k.short('€'); done(); typed=saved('q5-Q$_EWRrAbghCD€'); again(); d.tap('B',hold=.12,t=.5); done(); check('B deletes a whole special character and leaves the one before it',typed and saved('q5-Q$_EWRrAbghCD'))
+    again(); k.select(); hold('B',12); done(); check('holding B empties the text',saved(''))
+    again(); k.short('a'); k.short('space'); k.short('b'); done(); check('the space key types a space',saved('a b'))
+    again(); k.short('c'); k.go('enter'); d.settle(); d.shot('kb_enter'); d.ev('A',1); time.sleep(1.2); d.shot('kb_enter_held'); check('enter does not confirm while A is held',d.same('kb_enter','kb_enter_held') and saved('a b')); d.ev('A',0); time.sleep(1.5); check('and confirms when A is let go',saved('a bc'))
+    again(); k.short('d'); d.tap('Y',t=1.5); kept=saved('a bc'); again(); done(); check('Y leaves and keeps the old name',kept and saved('a bc'))
+    again(); k.short('e'); done(); check('after Y the keyboard opens again and types',saved('a bce'))
+    again(); k.short('f'); d.tap('MENU',t=1.5); kept=saved('a bce'); again(); k.short('g'); done(); check('MENU leaves like Y, and the keyboard and menu work after it',kept and saved('a bceg'))
+    d.tap('DOWN',t=.5); again(); p=Keys(d); p.short('a'); p.long('a'); p.short('1'); p.long('1'); done(); check('the password takes short and held presses too',saved('aA1!','raPassword') and saved('a bceg')); d.close()
+    d=boot(a,b); unlock(d); open(R+'/run/wifi-scan','w').close(); row(d,'network')
+    wpa=lambda: open(R+'/run/wpa').read().splitlines() if os.path.exists(R+'/run/wpa') else []
+    d.until(lambda: any('scan_results' in l for l in wpa()),60,'scan'); time.sleep(4); d.settle(); d.tap('DOWN',t=.5); d.tap('DOWN',t=.5); d.settle(); d.shot('w_list')
+    def prompt(): d.tap('A',t=1.5); d.tap('A',t=1.5); d.settle() # the network's options, then "Enter WiFi passcode"
+    prompt(); d.shot('w_prompt'); d.tap('Y',t=3); d.settle(); d.shot('w_back'); check('Y leaves the Wi-Fi password, back to the network list',not d.same('w_list','w_prompt') and d.same('w_list','w_back'))
+    prompt(); w=Keys(d); w.long('k')
+    for c in 'ids-2027': w.short(c)
+    w.long('4'); w.short('o'); w.short('k'); w.long('/'); d.settle(); d.shot('kb_wifi'); d.tap('X',t=1)
+    told=lambda: any(l.endswith('set_network 0 psk "Kids-2027$ok?"') for l in wpa())
+    try: d.until(told,30,'password')
+    except Exception as e: print(e,wpa()[-12:])
+    check('the Wi-Fi prompt opens again and the typed password reaches Wi-Fi',told()); time.sleep(8); d.close()
 import io
 from urllib.parse import quote
-parts=dict(install=install,welcome=welcome,colours=colours,adult=adult,controls=controls,anbernic=anbernic,updates=updates,layouts=layouts,wifi=wifi,lights=lights,files=files,sleep=sleep,discs=discs)
+parts=dict(install=install,welcome=welcome,colours=colours,adult=adult,controls=controls,anbernic=anbernic,updates=updates,layouts=layouts,wifi=wifi,lights=lights,files=files,sleep=sleep,discs=discs,keyboard=keyboard)
 for n in sys.argv[1:] or parts:
     print('--',n,flush=True)
     try: parts[n]()
