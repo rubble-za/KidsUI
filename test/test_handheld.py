@@ -62,6 +62,9 @@ def kid_setup(d,name='su_kid',change=None):
     if change: code(d,change,False); d.shot(name+'_typed')
     page(d,'A',name+'_hold')
     page(d,'A',name+'_done')
+def not_now(d,n='su_hand_no'):
+    "a new card beside one that is on asks for an adult: not now"
+    in_setup(d); page(d,'B',n)
 def setup_done(d):
     d.until(lambda: d.running('nextui.elf'),90,'list after the setup'); d.settle()
 def play(d):
@@ -621,16 +624,15 @@ def saves():
         if saved: g.put('mine','Saves/GB/Puzzle Pond.gb.sav')
         os.path.exists(a.p+'/nextui-h700.log') and os.unlink(a.p+'/nextui-h700.log')
         d=Device(a,g)
-        if saved: d.until(lambda: d.running('nextui.elf'),90,'boot')
-        else: d.until(lambda: d.running('settings.elf'),90,'offer')
+        d.until(lambda: d.running('settings.elf'),90,'offer')
         time.sleep(6); d.settle(); return g,d
     mark=S+'kidsui-restore-offer'
     g,d=fresh(); d.shot('sv_offer'); check('a fresh games card is offered the saves',g.has(mark) and d.tmp('kidsui-welcome') and not g.has(ONE))
     check('beside a card that says on it is locked at once, without a setup',g.has(S+'enable-kids-mode') and g.get(S+'kidsui-answer')==answer_text('on').encode() and not d.tmp('kidsui-setup') and not d.tmp('kidsui-adult'))
-    d.tap('B',t=2); setup_done(d); d.shot('sv_offer_no'); check('B: not now, and the welcome pages follow',not g.has(mark) and not g.has(ONE) and not d.same('sv_offer','sv_offer_no')); d.close()
+    page(d,'B','sv_hand'); check('after the offer it asks for an adult',g.has(S+'kidsui-hand-over') and not g.has(mark)); page(d,'B','sv_hand_no'); setup_done(d); d.shot('sv_offer_no'); check('B: not now, and the welcome pages follow',not g.has(mark) and not g.has(ONE) and not d.same('sv_offer','sv_offer_no')); d.close()
     g,d=fresh(); d.tap('A',t=1); time.sleep(5); d.settle(); d.shot('sv_offer_done'); check('A: the saves are put back',g.get(ONE) is not None and g.get(TWO)==b'rabbit')
-    d.tap('A',t=2); setup_done(d); check('then the welcome pages',not g.has(mark) and d.tmp('kidsui-welcome')); through(d); d.close()
-    g,d=fresh(True); d.shot('sv_offer_none'); check('a games card with saves is not offered anything',not g.has(mark) and d.same('sv_offer_none','sv_offer_no') and g.get(ONE)==b'mine'); d.close()
+    page(d,'A','sv_hand2'); page(d,'B','sv_hand_no2'); setup_done(d); check('then the welcome pages',not g.has(mark) and d.tmp('kidsui-welcome')); through(d); d.close()
+    g,d=fresh(True); page(d,'B','sv_hand_no3'); setup_done(d); d.shot('sv_offer_none'); check('a games card with saves is not offered anything',not g.has(mark) and d.same('sv_offer_none','sv_offer_no') and g.get(ONE)==b'mine'); d.close()
 
     # one card
     a,_=cards(False); a.put(pkg('TF2 card/MinUI.zip'),'MinUI.zip'); add_games(a); answered(a); d=boot(a,None); a.put('only one',ONE)
@@ -821,8 +823,26 @@ def setup():
     os.unlink(b.p+'/'+G); os.unlink(a.p+'/'+copy(a,b)); os.unlink(b.p+'/'+SWITCH); d=boot(a,b); check('both answers gone: on',b.has(SWITCH) and said(b)==answer_text('on') and a.get(copy(a,b))==answer_text('on').encode() and not d.tmp('kidsui-setup')); d.close()
 
     # fresh cards beside a system card that says on, and an empty one
-    g=Card('tf2b',1000); g.put(pkg('TF2 card/MinUI.zip'),'MinUI.zip'); add_games(g); d=boot(a,g,welcome=False)
-    check('a fresh games card beside a card that is on is locked at once',g.has(SWITCH) and said(g)==answer_text('on') and not d.tmp('kidsui-setup') and not d.tmp('kidsui-adult')); d.close()
+    g=Card('tf2b',1000); g.put(pkg('TF2 card/MinUI.zip'),'MinUI.zip'); add_games(g); HAND=S+'kidsui-hand-over'; OFFER=S+'kidsui-setup-offer'
+    d=start(a,g); d.shot('su_hand')
+    check('a fresh games card beside a card that is on is locked at once, and asks for an adult',g.has(SWITCH) and said(g)==answer_text('on') and g.has(HAND) and g.has(OFFER) and not d.tmp('kidsui-setup') and not d.tmp('kidsui-adult'))
+    page(d,'A','su_hand_code'); code(d,'1111'); d.settle(); d.shot('su_hand_wrong'); check('a wrong code opens nothing',not d.tmp('kidsui-adult') and not d.same('su_hand_wrong','su_wifi_step'))
+    page(d,'B','su_hand_back'); check('B goes back to asking',d.same('su_hand_back','su_hand'))
+    page(d,'A','su_hand_code2'); code(d); d.settle(); d.shot('su_hand_setup'); check('the code opens the setup',d.tmp('kidsui-adult') and d.same('su_hand_setup','su_wifi_step'))
+    for i in range(3): page(d,'B',f'su_hand_step{i}')
+    d.nap(); in_setup(d); d.shot('su_hand_slept'); check('sleep closes and locks it, and it asks for an adult again',not d.tmp('kidsui-adult') and d.same('su_hand_slept','su_hand') and g.has(HAND) and said(g)==answer_text('on'))
+    page(d,'B','su_hand_no'); setup_done(d); check('not now: locked, with the welcome pages',not g.has(HAND) and g.has(OFFER) and d.tmp('kidsui-welcome') and not d.tmp('kidsui-adult')); through(d)
+    unlock(d); d.shot('su_offer'); d.nap(); in_list(d); check('the setup is offered after the code, sleep closes and locks that too',not d.tmp('kidsui-adult') and g.has(OFFER))
+    unlock(d); d.shot('su_offer2'); page(d,'B','su_offer_no'); check('no: the adult menu opens, and it is not offered again',d.same('su_offer2','su_offer') and not g.has(OFFER) and d.running('settings.elf') and d.tmp('kidsui-adult'))
+    d.tap('B',t=2); in_list(d); d.tap('MENU',t=1.5); in_menu(d); d.shot('su_offer_gone'); check('also not the next time',d.same('su_offer_gone','su_offer_no')); d.close()
+    g=Card('tf2b',1000); g.put(pkg('TF2 card/MinUI.zip'),'MinUI.zip'); add_games(g); d=start(a,g); page(d,'B','su_hand_no2'); setup_done(d); through(d)
+    unlock(d); page(d,'A','su_offer_setup')
+    for i in range(3): page(d,'B',f'su_offer_step{i}')
+    kid_setup(d,'su_offer_kid'); in_list(d); check('the setup after the code, A kid: locked, and not offered again',not d.tmp('kidsui-adult') and said(g)==answer_text('on') and not g.has(OFFER) and not g.has(HAND)); d.close()
+    g=Card('tf2b',1000); g.put(pkg('TF2 card/MinUI.zip'),'MinUI.zip'); add_games(g); d=start(a,g); page(d,'A','su_hand_code3'); code(d); d.settle()
+    for i in range(3): page(d,'B',f'su_hand_me{i}')
+    page(d,'DOWN','su_hand_me3'); page(d,'A','su_hand_me4'); page(d,'A','su_hand_me5'); setup_done(d); check('the setup with the code, Me: kids mode is off on this card',not g.has(SWITCH) and said(g)==answer_text('off') and not g.has(OFFER) and not g.has(HAND)); d.close()
+    d=boot(a,g); check('and stays off beside the old answers',not g.has(SWITCH) and not d.tmp('kidsui-setup')); d.close()
 
     # Me
     a,b=cards(False,fresh=True); d=start(a,b); d.shot('su_empty'); check('an empty games card gets the setup too',d.tmp('kidsui-setup'))

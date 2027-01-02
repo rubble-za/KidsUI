@@ -145,7 +145,7 @@ static int set_off(void) {
 
 // no trace of KidsUI on this games card
 static int is_fresh(void) {
-	static const char* allowed[] = { "kidsui-update-url.txt", "kidsui-welcome", "kidsui-restore-offer", "kidsui-card" };
+	static const char* allowed[] = { "kidsui-update-url.txt", "kidsui-welcome", "kidsui-restore-offer", "kidsui-card", "kidsui-hand-over", "kidsui-setup-offer" };
 	DIR* dir = opendir(shared);
 	if (!dir) return errno==ENOENT;
 	int fresh = 1;
@@ -155,7 +155,7 @@ static int is_fresh(void) {
 		const char* name = e->d_name;
 		size_t n = strlen(name);
 		int known = !strcmp(name, ".") || !strcmp(name, "..") || (n>4 && !strcmp(name+n-4, ".new"));
-		for (int i=0; i<4; i++) known |= !strcmp(name, allowed[i]);
+		for (int i=0; i<6; i++) known |= !strcmp(name, allowed[i]);
 		if (!known) fresh = 0;
 		errno = 0;
 	}
@@ -234,7 +234,15 @@ static int start(void) {
 		if (games==MISSING) answer = off ? OFF : ON;
 		else answer = games==OFF && off ? OFF : ON;
 	}
-	else if (fresh) answer = other_card_on() ? ON : ASK;
+	else if (fresh) {
+		answer = other_card_on() ? ON : ASK;
+		if (answer==ON) { // locked at once, so an adult is asked to set it up: at the start, and after the code
+			sv_path(&card, ".userdata/shared/kidsui-hand-over", marker, sizeof(marker));
+			put(marker, "1\n");
+			sv_path(&card, ".userdata/shared/kidsui-setup-offer", marker, sizeof(marker));
+			put(marker, "1\n");
+		}
+	}
 	else if (games==ON) answer = ON;
 	else if (games==ASK) answer = copy==ON ? ON : ASK;
 	else if (games==OFF) answer = copy==ON ? ON : OFF;

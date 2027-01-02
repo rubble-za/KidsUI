@@ -1,13 +1,23 @@
 // KidsUI: the first setup, done by the adult before the list shows. Included by kids_screens.c. settings.elf runs it
 // when launch.sh says so, src/answer.c decides whether there is a setup at all. The handheld is unlocked for it, and
 // kids mode stays switched on, so a crash or a closed setup ends locked.
+// A new games card beside a system card that says "a kid" is locked at once. It asks for an adult at the first start,
+// and is offered the same setup behind the code. There sleep ends it, so that a kid never finds it open.
 #define KIDS_SETUP_PATH "/tmp/kidsui-setup"	// made by launch.sh, removed here once an answer is saved
 #define KIDS_HOLD_PATH SHARED_USERDATA_PATH "/kidsui-show-hold"	// kids mode was not wanted: show the way back in later
+#define KIDS_HAND_PATH SHARED_USERDATA_PATH "/kidsui-hand-over"	// made by answer.c: ask for an adult at the start
+#define KIDS_OFFER_PATH SHARED_USERDATA_PATH "/kidsui-setup-offer"	// and this one: offer the setup after the code
+
+enum { KIDS_ANYONE, KIDS_LOCKED, KIDS_CODED }; // nothing to protect yet, before the code, after the code
+static int kids_setupFor = KIDS_ANYONE;
 
 // one frame of a page of the setup. Returns 0 when the setup has to end
 static int Kids_pageTick(int* dirty, int* show_setting, uint32_t* since) {
 	PWR_update(dirty, show_setting, NULL, Kids_afterSleep);
-	if (kids_slept || Kids_isLocked()) { // sleep locks, the setup stays open through it
+	if (kids_setupFor!=KIDS_ANYONE) {
+		if (kids_slept || (kids_setupFor==KIDS_CODED && Kids_isLocked())) kids_setupEnd = 1;
+	}
+	else if (kids_slept || Kids_isLocked()) { // sleep locks, the setup stays open through it
 		kids_slept = 0;
 		Kids_unlock();
 		PAD_reset();
@@ -18,8 +28,8 @@ static int Kids_pageTick(int* dirty, int* show_setting, uint32_t* since) {
 	return !kids_setupEnd;
 }
 
-// one page with one thing to do. step 0: no number, and B goes back instead of skipping. 1 for A, 0 for B, -1 end
-static int Kids_setupPage(SDL_Surface* screen, int step, int total, const char* title, const char* message, const char* yes) {
+// one page with one thing to do. step 0: no number. 1 for A, 0 for B, -1 end
+static int Kids_setupPage(SDL_Surface* screen, int step, int total, const char* title, const char* message, const char* no, const char* yes) {
 	int dirty = 1, show_setting = 0;
 	uint32_t since = SDL_GetTicks();
 	PAD_reset();
@@ -39,7 +49,7 @@ static int Kids_setupPage(SDL_Surface* screen, int step, int total, const char* 
 			}
 			Kids_text(screen, font.large, title, COLOR_WHITE, screen->w/2, screen->h/2-SCALE1(60));
 			Kids_lines(screen, font.medium, message, COLOR_LIGHT_TEXT, screen->h/2-SCALE1(36));
-			GFX_blitButtonGroup((char*[]){ "B",step ? "SKIP" : "BACK", "A",(char*)yes, NULL }, 1, screen, 1);
+			GFX_blitButtonGroup((char*[]){ "B",(char*)no, "A",(char*)yes, NULL }, 1, screen, 1);
 			GFX_flip(screen);
 			dirty = 0;
 		}
@@ -130,6 +140,11 @@ static int Kids_holdPage(SDL_Surface* screen, const char* code, int setup) {
 	}
 }
 
+static void Kids_setupDone(void) {
+	unlink(KIDS_SETUP_PATH);
+	unlink(KIDS_HAND_PATH);
+	unlink(KIDS_OFFER_PATH);
+}
 static int Kids_putCode(const char* code) {
 	FILE* file = fopen(KIDS_CODE_PATH, "w");
 	if (!file) return 0;
@@ -151,7 +166,7 @@ static int Kids_forKid(SDL_Surface* screen) {
 		int ok = 1;
 		if (strcmp(code, "1337") || exists(KIDS_CODE_PATH)) ok = Kids_putCode(code);
 		if (!ok || !Kids_answer(1)) { Kids_notSaved(screen); return 0; }
-		unlink(KIDS_SETUP_PATH);
+		Kids_setupDone();
 		return 1;
 	}
 	return 0;
@@ -159,22 +174,24 @@ static int Kids_forKid(SDL_Surface* screen) {
 
 // Me: kids mode off. Returns 1 when done
 static int Kids_forMe(SDL_Surface* screen) {
-	if (Kids_setupPage(screen, 0, 0, "Kids mode is off", "Press MENU on the game list for\nsettings, games and kids mode.", "START")!=1) return 0;
+	if (Kids_setupPage(screen, 0, 0, "Kids mode is off", "Press MENU on the game list for\nsettings, games and kids mode.", "BACK", "START")!=1) return 0;
 	if (!Kids_answer(0)) { Kids_notSaved(screen); return 0; }
-	unlink(KIDS_SETUP_PATH);
+	Kids_setupDone();
 	unlink(KIDS_WELCOME_PATH); // the welcome pages are for kids
 	unlink(KIDS_WELCOME_NOW);
 	putFile(KIDS_HOLD_PATH, "1");
 	return 1;
 }
 
-void Kids_setup(SDL_Surface* screen, int has_stick, void (*wifi)(SDL_Surface*)) {
-	Kids_offerSaves(screen);
-	if (!exists(KIDS_SETUP_PATH)) return; // only the offer: this way never unlocks
-
-	Kids_unlock();
-	GFX_hdmiChanged(); // changes count from here
+static void Kids_setupStart(int who) {
+	kids_setupFor = who;
 	kids_setupEnd = kids_slept = 0;
+	GFX_hdmiChanged(); // changes count from here
+}
+
+// all the steps. Ends locked, or with kids mode off
+static void Kids_setupSteps(SDL_Surface* screen, int has_stick, void (*wifi)(SDL_Surface*)) {
+	Kids_unlock();
 	enum { WIFI, COLOURS, STICK, WHO };
 	static const char* titles[] = { "Wi-Fi", "Colours", "Stick" };
 	static const char* messages[] = { "For updates, and to add games\nfrom a phone or computer.", "Pick a colour for the menus.",
@@ -193,7 +210,7 @@ void Kids_setup(SDL_Surface* screen, int has_stick, void (*wifi)(SDL_Surface*)) 
 			if (kid<0 || (kid ? Kids_forKid(screen) : Kids_forMe(screen))) break;
 			continue;
 		}
-		int a = Kids_setupPage(screen, at+1, total, titles[what], messages[what], actions[what]);
+		int a = Kids_setupPage(screen, at+1, total, titles[what], messages[what], "SKIP", actions[what]);
 		if (a<0) break;
 		if (a) {
 			if (what==WIFI) {
@@ -202,7 +219,11 @@ void Kids_setup(SDL_Surface* screen, int has_stick, void (*wifi)(SDL_Surface*)) 
 			}
 			else if (what==COLOURS) Kids_pickColour(screen);
 			else Kids_calibrate(screen);
-			if (Kids_isLocked()) { Kids_unlock(); continue; } // it slept: the same step again
+			if (Kids_isLocked()) { // it slept
+				if (kids_setupFor!=KIDS_ANYONE) break;
+				Kids_unlock(); // the same step again
+				continue;
+			}
 		}
 		at++;
 	}
@@ -210,6 +231,43 @@ void Kids_setup(SDL_Surface* screen, int has_stick, void (*wifi)(SDL_Surface*)) 
 	sync();
 	GFX_clear(screen);
 	PAD_reset();
+}
+
+void Kids_setup(SDL_Surface* screen, int has_stick, void (*wifi)(SDL_Surface*)) {
+	Kids_offerSaves(screen);
+	if (exists(KIDS_SETUP_PATH)) {
+		Kids_setupStart(KIDS_ANYONE);
+		Kids_setupSteps(screen, has_stick, wifi);
+		return;
+	}
+	if (!exists(KIDS_HAND_PATH)) return;
+
+	// locked: from here only the code unlocks. Closed by sleep or HDMI, launch.sh starts it again
+	Kids_setupStart(KIDS_LOCKED);
+	while (!kids_setupEnd) {
+		int a = Kids_setupPage(screen, 0, 0, "New games card", "Hand this to an adult first.\nThey can set it up.", "NOT NOW", "SET UP");
+		if (a<0) return;
+		if (!a) { // it is offered once more after the code
+			unlink(KIDS_HAND_PATH);
+			sync();
+			return;
+		}
+		if (Kids_codeScreen(screen, "Enter the code", NULL, 1, "0000", 1)) {
+			Kids_setupStart(KIDS_CODED);
+			Kids_setupSteps(screen, has_stick, wifi);
+			return;
+		}
+	}
+}
+
+int Kids_offerSetup(SDL_Surface* screen, int has_stick, void (*wifi)(SDL_Surface*)) {
+	if (!exists(KIDS_OFFER_PATH) || !Kids_isAdult()) return 0;
+	Kids_setupStart(KIDS_CODED);
+	int a = Kids_setupPage(screen, 0, 0, "Set up this card?", "Wi-Fi, colours, the stick,\nand who it is for.", "NO", "SET UP");
+	if (a>0) Kids_setupSteps(screen, has_stick, wifi);
+	else if (!a) Kids_setupDone();
+	PAD_reset();
+	return a!=0;
 }
 
 // in the adult menu, when kids mode is switched on after the setup said no: how to get back in, once

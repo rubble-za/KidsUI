@@ -70,7 +70,10 @@ Until question 5 is answered, the setup comes back at every start.
 - The answer is kept on both cards. If it is lost or damaged and there is no
   copy, the handheld locks and the code opens it.
 - A new games card in a handheld that is set up for a kid starts in kids mode
-  straight away, with code 1337. It only offers to put the saves back.
+  straight away, with code 1337. It offers to put the saves back, then asks to
+  be handed to an adult. A and the code open this setup. B is "Not now": the kid
+  can play, and the setup is offered once more when an adult enters the code.
+  If the handheld falls asleep during this setup, it asks for the code again.
 - Cards that already ran KidsUI keep their choice and don't see the setup.
 
 ALREADY RUNNING KIDSUI, OR MINUI? Save inside your games first. Then copy

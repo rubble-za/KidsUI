@@ -201,7 +201,7 @@ index 192e686..a092093 100755
 +# KidsUI: the first setup, and the offer of saves on a new games card, come before the list. The settings program has
 +# both, see src/kids_setup.c. After 3 quick ends in a row this start goes on to the list, locked
 +SETUPS=0
-+setup_due() { [ "$SETUPS" -lt 3 ] && { [ -f /tmp/kidsui-setup ] || [ -f "$KIDS_SHARED/kidsui-restore-offer" ]; }; }
++setup_due() { [ "$SETUPS" -lt 3 ] && { [ -f /tmp/kidsui-setup ] || [ -f "$KIDS_SHARED/kidsui-restore-offer" ] || [ -f "$KIDS_SHARED/kidsui-hand-over" ]; }; }
  while [ -f "$EXEC_PATH" ]; do
 -	echo "launch: starting nextui.elf $(date)" >> "$LAUNCH_LOG"
 -	nextui.elf > "$LOGS_PATH/nextui.txt" 2>&1
@@ -2084,13 +2084,15 @@ index f9f7404..62592df 100644
  // This is all the MinUiSettings stuff, for now just copied over from the old settings app
  
  static const std::vector<std::any> colors = {
-@@ -418,6 +550,17 @@ int main(int argc, char *argv[])
+@@ -418,6 +550,19 @@ int main(int argc, char *argv[])
          signal(SIGINT, sigHandler);
          signal(SIGTERM, sigHandler);
  
 +        // KidsUI: launch.sh runs the first setup and the offer of saves with this program, see kids_setup.c
-+        if (argc > 1 && !strcmp(argv[1], "setup")) {
++        bool onlySetup = argc > 1 && !strcmp(argv[1], "setup");
++        if (onlySetup)
 +            Kids_setup(ctx.screen, deviceInfo.hasAnalogSticks(), deviceInfo.hasWifi() ? wifiPage : nullptr);
++        if (onlySetup || Kids_offerSetup(ctx.screen, deviceInfo.hasAnalogSticks(), deviceInfo.hasWifi() ? wifiPage : nullptr)) {
 +            QuitSettings();
 +            PWR_quit();
 +            PAD_quit();
@@ -2102,7 +2104,7 @@ index f9f7404..62592df 100644
          char timezones[MAX_TIMEZONES][MAX_TZ_LENGTH];
          int tz_count = 0;
          TIME_getTimezones(timezones, &tz_count);
-@@ -474,7 +617,17 @@ int main(int argc, char *argv[])
+@@ -474,7 +619,17 @@ int main(int argc, char *argv[])
                  makeColorOpener(picker, def.id, def.name), picker});
          }
  
@@ -2120,7 +2122,7 @@ index f9f7404..62592df 100644
          auto fonts = enumerateFonts();
          std::vector<std::any> font_values;
          std::vector<std::string> font_labels;
-@@ -522,10 +675,6 @@ int main(int argc, char *argv[])
+@@ -522,10 +677,6 @@ int main(int argc, char *argv[])
              []() -> std::any { return CFG_getShowRecents(); },
              [](const std::any &value) { CFG_setShowRecents(std::any_cast<bool>(value)); },
              []() { CFG_setShowRecents(CFG_DEFAULT_SHOWRECENTS);}});
@@ -2131,7 +2133,7 @@ index f9f7404..62592df 100644
          appearanceItems.push_back(new MenuItem{ListItemType::Generic, "Show game art", "Show game artwork in the main menu", {false, true}, on_off,
              []() -> std::any { return CFG_getShowGameArt(); },
              [](const std::any &value) { CFG_setShowGameArt(std::any_cast<bool>(value)); },
-@@ -658,8 +807,8 @@ int main(int argc, char *argv[])
+@@ -658,8 +809,8 @@ int main(int argc, char *argv[])
              { CFG_setHaptics(std::any_cast<bool>(value)); },
              []() { CFG_setHaptics(CFG_DEFAULT_HAPTICS);}},
              new MenuItem{ListItemType::Generic, "Default view", "The initial view to show on boot",
@@ -2142,7 +2144,7 @@ index f9f7404..62592df 100644
              []() -> std::any { return CFG_getDefaultView(); },
              [](const std::any &value){ CFG_setDefaultView(std::any_cast<int>(value)); },
              []() { CFG_setDefaultView(CFG_DEFAULT_VIEW);}},
-@@ -681,18 +830,12 @@ int main(int argc, char *argv[])
+@@ -681,18 +832,12 @@ int main(int argc, char *argv[])
              { return std::string(TIME_getCurrentTimezone()); }, [](const std::any &value)
              { TIME_setCurrentTimezone(std::any_cast<std::string>(value).c_str()); },
              []() { TIME_setCurrentTimezone("Asia/Shanghai");}}, // default from Stock
@@ -2163,7 +2165,7 @@ index f9f7404..62592df 100644
              new MenuItem{ListItemType::Generic, "Use extracted file name", "Use the extracted file name instead of the archive name.\nOnly applies to cores that do not handle archives natively", {false, true}, on_off,
              []() -> std::any{ return CFG_getUseExtractedFileName(); },
              [](const std::any &value){ CFG_setUseExtractedFileName(std::any_cast<bool>(value)); },
-@@ -854,14 +997,6 @@ int main(int argc, char *argv[])
+@@ -854,14 +999,6 @@ int main(int argc, char *argv[])
  
          auto notificationsMenu = new MenuList(MenuItemType::Fixed, "Notifications",
          {
@@ -2178,7 +2180,7 @@ index f9f7404..62592df 100644
              new MenuItem{ListItemType::Generic, "Screenshots", "Show notification when taking a screenshot", {false, true}, on_off,
              []() -> std::any { return CFG_getNotifyScreenshot(); },
              [](const std::any &value) { CFG_setNotifyScreenshot(std::any_cast<bool>(value)); },
-@@ -1094,7 +1229,7 @@ int main(int argc, char *argv[])
+@@ -1094,7 +1231,7 @@ int main(int argc, char *argv[])
  
          auto minarchMenu = new MenuList(MenuItemType::List, "In-Game",
          {
@@ -2187,7 +2189,7 @@ index f9f7404..62592df 100644
              new MenuItem{ListItemType::Generic, "RetroAchievements", "Achievement tracking settings", {}, {}, nullptr, nullptr, DeferToSubmenu, retroAchievementsMenu},
          });
  
-@@ -1113,14 +1248,13 @@ int main(int argc, char *argv[])
+@@ -1113,14 +1250,13 @@ int main(int argc, char *argv[])
  
          auto aboutMenu = new MenuList(MenuItemType::Fixed, "About",
          {
@@ -2209,7 +2211,7 @@ index f9f7404..62592df 100644
              []() -> std::any {
                  return std::string(PLAT_getModel()); }
              },
-@@ -1130,37 +1264,115 @@ int main(int argc, char *argv[])
+@@ -1130,37 +1266,115 @@ int main(int argc, char *argv[])
                  PLAT_getOsVersionInfo(osver, 128);
                  return std::string(osver); }
              },
@@ -2343,7 +2345,7 @@ index f9f7404..62592df 100644
  
          SDL_Surface* bgbmp = IMG_Load(SDCARD_PATH "/bg.png");
          SDL_Surface* convertedbg = SDL_ConvertSurfaceFormat(bgbmp, SDL_PIXELFORMAT_RGB565, 0);
-@@ -1191,6 +1403,8 @@ int main(int argc, char *argv[])
+@@ -1191,6 +1405,8 @@ int main(int argc, char *argv[])
              ctx.menu->handleInput(ctx.dirty, appQuit);
  
              PWR_update(&ctx.dirty, &ctx.show_setting, nullptr, nullptr);

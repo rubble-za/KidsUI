@@ -19,6 +19,7 @@ sanitizer = []
 
 SHARED = '.userdata/shared/'
 G, SWITCH, VERSION, ID = SHARED + 'kidsui-answer', SHARED + 'enable-kids-mode', SHARED + 'kidsui-version', SHARED + 'kidsui-card'
+HAND, OFFER = SHARED + 'kidsui-hand-over', SHARED + 'kidsui-setup-offer'
 def text(word): return f'KidsUI answer 1 {word}\n'.encode()
 # what is not one of the three lines
 DAMAGED = dict(empty=b'', cut=text('on')[:-4], zeros=bytes(len(text('on'))), long=text('on') + b'x' * 5000,
@@ -114,7 +115,7 @@ def fresh():
     check('with the welcome pages and the offer of saves marked', c.get(SHARED + 'kidsui-welcome') and c.get(SHARED + 'kidsui-restore-offer'))
     check('and again at the next start, before KidsUI wrote its version', c.start() == 'ask' and c.games() == text('ask'))
     c = Cards()
-    for name in ('kidsui-update-url.txt', 'kidsui-welcome', 'kidsui-restore-offer', 'kidsui-card', 'enable-kids-mode.new'):
+    for name in ('kidsui-update-url.txt', 'kidsui-welcome', 'kidsui-restore-offer', 'kidsui-card', 'kidsui-hand-over', 'kidsui-setup-offer', 'enable-kids-mode.new'):
         c.put(SHARED + name, b'0123456789abcdef\n' if name == 'kidsui-card' else b'x')
     check('what may be on a new card leaves it new', c.start() == 'ask')
     for name in ('kidsui-code.txt', 'minuisettings.txt', 'enable-kids-mode', 'kidsui-stick.txt'):
@@ -125,8 +126,9 @@ def fresh():
     for what, data in list(DAMAGED.items()) + [('on', text('on'))]:
         c = Cards(); c.put('KidsUI setup/1111111111111111.txt', data, c.system); c.put('KidsUI setup/2222222222222222.txt', text('off'), c.system)
         check(f'a new card beside a copy that is {what}: locked at once', c.start() == 'on' and holds(c, 'on'))
+        check(f'and it asks for an adult ({what})', c.get(HAND) and c.get(OFFER))
     c = Cards(); c.put('KidsUI setup/1111111111111111.txt', text('off'), c.system)
-    check('a new card beside copies that only say off: the setup', c.start() == 'ask')
+    check('a new card beside copies that only say off: the setup', c.start() == 'ask' and c.get(HAND) is None and c.get(OFFER) is None)
     c = Cards(); c.put('KidsUI setup', b'x', c.system)
     check('a new card and a system card folder that can not be read: on', c.start() == 'on')
     c = Cards(); shutil.rmtree(c.system)
@@ -246,6 +248,13 @@ def stopped():
         got = c.start()
         if got != 'ask' or not c.on(): check(f'first start stopped at step {step}: {got}', False)
     check('a first start that is stopped at any step asks again', step > 4)
+    for step in range(1, 60):
+        c = Cards(); c.put('KidsUI setup/1111111111111111.txt', text('on'), c.system)
+        c.start(env=dict(KIDSUI_CRASH=str(step)))
+        if c.code != -signal.SIGKILL: break
+        got = c.start()
+        if got != 'on' or not c.on() or not c.get(HAND) or not c.get(OFFER): check(f'first start of a card that is locked at once, stopped at step {step}: {got}', False)
+    check('one that is locked at once still asks for an adult', step > 6)
 
 def log():
     c = used(text('on'), text('on'), True); c.start(); c.start()

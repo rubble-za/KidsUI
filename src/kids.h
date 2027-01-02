@@ -69,6 +69,7 @@ void Kids_saves(SDL_Surface* screen);
 void Kids_offerSaves(SDL_Surface* screen);	// at the first start, when the system card has saves this card lacks
 // kids_setup.c: the offer, then the first setup. wifi: opens the Wi-Fi page and returns when it is left, NULL without one
 void Kids_setup(SDL_Surface* screen, int has_stick, void (*wifi)(SDL_Surface*));
+int Kids_offerSetup(SDL_Surface* screen, int has_stick, void (*wifi)(SDL_Surface*)); // in the adult menu, once on a new card that was locked at once. 1: it ran, close the menu
 void Kids_showHold(SDL_Surface* screen);	// how to get back in, once after a setup without kids mode
 
 #ifdef __cplusplus

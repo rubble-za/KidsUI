@@ -62,7 +62,7 @@ File transfer only runs while its screen is open, with a new PIN every time. The
 With two cards, saved games are copied by themselves from the games card to the system card: after a game, when the handheld goes to sleep and before it switches off. Only when a save really changed, and every copy is checked before an older one goes. The last five are kept, and a few older ones. A save that a power cut left empty never replaces a good copy.
 
 - **Put saves back:** choose **Save backup** in the adult menu, then RESTORE. It shows the date, the number of saves and which saves on the handheld are newer, and asks. What was there before is kept as a backup first.
-- **New games card:** the first start finds the backup and offers to put the saves back. If the handheld is set up for a kid, the new card starts in kids mode straight away, with code 1337.
+- **New games card:** the first start finds the backup and offers to put the saves back. If the handheld is set up for a kid, the new card starts in kids mode straight away, with code 1337, and asks to be handed to an adult. The code opens the first setup. After "Not now" the kid can play, and the setup is offered once more when an adult enters the code.
 - **On a phone or computer, also with one card:** in File transfer, **More** downloads all saves as one text file and puts them back from it. The file is bigger than the saves but nothing in them changes, and all of it is checked before anything is put back.
 
 Only saves are copied: no games, settings, colours or Wi-Fi passwords. The copies are ordinary zip files in the folder `KidsUI backup` on the system card, so copy that folder to a PC before you erase that card.
