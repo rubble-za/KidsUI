@@ -18,12 +18,30 @@ KidsUI is used and tested on a real RG40XX V. What changed in each version is on
 - The home screen shows systems and games. No Tools, no settings, no info screen.
 - MENU in a game offers Continue and Quit. Quit asks "Did you save your game?" with "Keep playing" selected first.
 - There are no save states, and reset and shortcut buttons are off, so an old state can't undo a newer in-game save.
-- The first start explains the buttons in three pictures.
+- Three pictures explain the buttons before the first game.
 - MENU on the game list opens a colour picker for the menus.
 - Volume, brightness, sleep and resume after power-off still work.
 - Wi-Fi is off.
 
 ## For adults
+
+### First start
+
+A new install begins with a short setup for the adult. Each step can be skipped:
+
+1. Put saves back, if the system card holds a backup.
+2. Wi-Fi.
+3. Colours for the menus.
+4. Stick calibration.
+
+The last question, **Who is this for?**, needs an answer:
+
+- **A kid:** choose a code (1337 is filled in) and see the buttons that bring you back in. Kids mode switches on and the kid's welcome pages follow.
+- **Me:** kids mode stays off and everything is open. MENU on the game list opens the adult menu, where you can switch kids mode on later.
+
+Until that is answered, the setup comes back at every start. KidsUI keeps the answer on both cards. If it is ever lost or damaged and no copy is left, the handheld locks. Updating a card that is already set up changes nothing.
+
+### Adult mode
 
 On the game list, hold **L1 + R2 + SELECT + X** for one second and enter the code, **1337** until you change it. That opens one menu with everything: all settings, Wi-Fi, updates, file transfer, save backup, tools, a button test and stick calibration. MENU on the game list opens it again. Sleep, switching off and "Lock now" go back to kids mode.
 
@@ -44,7 +62,7 @@ File transfer only runs while its screen is open, with a new PIN every time. The
 With two cards, saved games are copied by themselves from the games card to the system card: after a game, when the handheld goes to sleep and before it switches off. Only when a save really changed, and every copy is checked before an older one goes. The last five are kept, and a few older ones. A save that a power cut left empty never replaces a good copy.
 
 - **Put saves back:** choose **Save backup** in the adult menu, then RESTORE. It shows the date, the number of saves and which saves on the handheld are newer, and asks. What was there before is kept as a backup first.
-- **New games card:** the first start finds the backup and offers to put the saves back.
+- **New games card:** the first start finds the backup and offers to put the saves back. If the handheld is set up for a kid, the new card starts in kids mode straight away, with code 1337.
 - **On a phone or computer, also with one card:** in File transfer, **More** downloads all saves as one text file and puts them back from it. The file is bigger than the saves but nothing in them changes, and all of it is checked before anything is put back.
 
 Only saves are copied: no games, settings, colours or Wi-Fi passwords. The copies are ordinary zip files in the folder `KidsUI backup` on the system card, so copy that folder to a PC before you erase that card.

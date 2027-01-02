@@ -25,6 +25,8 @@ int Kids_isAdult(void) { return Kids_isOn() && exists(KIDS_ADULT_PATH); }
 int Kids_isLocked(void) { return Kids_isOn() && !exists(KIDS_ADULT_PATH); }
 void Kids_unlock(void) { putFile(KIDS_ADULT_PATH, "1"); }
 void Kids_lock(void) { unlink(KIDS_ADULT_PATH); }
+#define KIDS_ANSWER SYSTEM_PATH "/bin/kidsui-answer.elf"
+int Kids_answer(int on) { return system(on ? KIDS_ANSWER " set on" : KIDS_ANSWER " set off")==0; }
 
 static int axisIndex(int code) { return code>=2 && code<=5 ? code-2 : -1; } // same codes as RAW_LSX to RAW_RSY
 

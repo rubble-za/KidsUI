@@ -1,7 +1,7 @@
 """A pretend RG40XX V: two cards, the real start file, installer and ARM programs in emulation.
 Everything runs in its own process and mount space, so its power and kill commands cannot reach the computer."""
 from PIL import Image,ImageChops
-import os,sys,struct,subprocess,time,shutil,glob,zipfile,threading,select,tty,termios
+import io,os,sys,struct,subprocess,time,shutil,glob,zipfile,threading,select,tty,termios
 T=os.path.dirname(os.path.abspath(__file__)); W=os.path.abspath(T+'/../work'); R=W+'/root64'; SHOTS=W+'/shots'; TMP=W+'/cards'
 for d in (SHOTS,TMP): os.makedirs(d,exist_ok=True)
 sh=lambda c,**k: subprocess.run(c,shell=True,capture_output=True,text=True,**k)
@@ -19,10 +19,23 @@ class Card:
         f=s.p+'/'+to; os.makedirs(os.path.dirname(f),exist_ok=True); open(f,'wb').write(data if isinstance(data,bytes) else data.encode()); os.chmod(f,0o755)
     def get(s,f): return open(s.p+'/'+f,'rb').read() if os.path.exists(s.p+'/'+f) else None
     def has(s,f): return os.path.exists(s.p+'/'+f)
-def cards(games=True):
+SHARED='.userdata/shared/'
+def answer_text(word): return f'KidsUI answer 1 {word}\n'
+def answered(c):
+    "a games card that has been through the first setup: kids mode on, the welcome pages still to come"
+    version=zipfile.ZipFile(io.BytesIO(pkg('TF2 card/MinUI.zip'))).read('.system/kidsui-version')
+    c.put(version,SHARED+'kidsui-version'); c.put(answer_text('on'),SHARED+'kidsui-answer'); c.put('1\n',SHARED+'kidsui-welcome')
+def cards(games=True,fresh=False):
+    "the system card and the games card. fresh: a games card KidsUI has never seen, which gets the first setup"
     a,b=Card('tf1',300),Card('tf2',1000); a.put(pkg('TF1 card/dmenu.bin'),'dmenu.bin'); b.put(pkg('TF2 card/MinUI.zip'),'MinUI.zip')
     if games: add_games(b)
+    if not fresh: answered(b)
     return a,b
+def kids_off(c,system=None):
+    "kids mode switched off on the card, as the adult menu leaves it: also the copy on the system card"
+    if c.has(SHARED+'enable-kids-mode'): os.unlink(c.p+'/'+SHARED+'enable-kids-mode')
+    c.put(answer_text('off'),SHARED+'kidsui-answer')
+    if c.has(SHARED+'kidsui-card'): (system or c).put(answer_text('off'),f"KidsUI setup/{c.get(SHARED+'kidsui-card').decode().strip()}.txt")
 def add_games(b):
     subprocess.run(['python3',T+'/mkrom.py',TMP+'/rom'],check=True); rom=open(TMP+'/rom','rb').read()
     for d,fs in GAMES.items():
@@ -153,8 +166,8 @@ mount --bind {port} dev/ttyS5; mkdir -p cards/2; mount --bind '{tf1.p}' mnt/mmc;
             for k in ks: os.write(s.fd['keymon'],struct.pack('<qqHHi',0,0,1,s.K[k],v)); time.sleep(.15)
         time.sleep(.5)
     def axis(s,code,v): s.ev(code,v,3)
-    def tap(s,*ks,t=.7,hold=.3):
-        for k in ks: s.ev(k,1); time.sleep(.12 if k in ('MENU','SELECT') else hold); s.ev(k,0); time.sleep(t) # held longer, MENU and SELECT do something else
+    def tap(s,*ks,t=.7,hold=.3): # the D-pad repeats from .3 on, which would count twice
+        for k in ks: s.ev(k,1); time.sleep(.12 if k in ('MENU','SELECT') else min(hold,.2) if k in ('UP','DOWN','LEFT','RIGHT') else hold); s.ev(k,0); time.sleep(t) # held longer, MENU and SELECT do something else
     def combo(s,*ks,t=1.8):
         for k in ks: s.ev(k,1)
         time.sleep(t)

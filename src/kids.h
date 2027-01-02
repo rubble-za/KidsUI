@@ -36,6 +36,7 @@ int Kids_isAdult(void);		// kids mode is on, but unlocked for now
 int Kids_isLocked(void);	// what the kid gets
 void Kids_unlock(void);
 void Kids_lock(void);		// ends adult mode, leaves the kids mode switch alone
+int Kids_answer(int on);	// switches kids mode on or off and saves it, see src/answer.c. Returns 1 when done
 
 void Kids_openInput(int* fds, int count);
 int Kids_input(int type, int code, int value);	// every input event passes through here
@@ -66,6 +67,9 @@ void Kids_stickCheck(SDL_Surface* screen);
 void Kids_smoothStick(SDL_Surface* screen);
 void Kids_saves(SDL_Surface* screen);
 void Kids_offerSaves(SDL_Surface* screen);	// at the first start, when the system card has saves this card lacks
+// kids_setup.c: the offer, then the first setup. wifi: opens the Wi-Fi page and returns when it is left, NULL without one
+void Kids_setup(SDL_Surface* screen, int has_stick, void (*wifi)(SDL_Surface*));
+void Kids_showHold(SDL_Surface* screen);	// how to get back in, once after a setup without kids mode
 
 #ifdef __cplusplus
 }

@@ -49,7 +49,29 @@ PART 2 - INSTALL KIDSUI
    PlayStation games need a BIOS: Bios/PS/psxonpsp660.bin
    A disc game shows once, as its .cue file, or its .m3u file for several
    discs. All its files still have to be on the card.
-5. Put both cards in and switch on. It installs by itself.
+5. Put both cards in and switch on. It installs by itself, then the first setup
+   starts.
+
+
+FIRST SETUP
+A new install asks the adult a few things. B skips a step:
+1. Put saves back, if the system card (TF1) holds a backup.
+2. Wi-Fi.
+3. Colours for the menus.
+4. Stick calibration, on a handheld with a stick.
+5. "Who is this for?" This one needs an answer.
+   - A kid: choose a code, 1337 is filled in. The next page shows the buttons
+     that bring you back in. Then kids mode is on and the welcome pages follow,
+     so you can hand it over.
+   - Me: kids mode stays off and everything is open. MENU on the game list opens
+     the adult menu, where "Kids mode" switches it on later.
+Until question 5 is answered, the setup comes back at every start.
+- Everything in it can be changed later in the adult menu.
+- The answer is kept on both cards. If it is lost or damaged and there is no
+  copy, the handheld locks and the code opens it.
+- A new games card in a handheld that is set up for a kid starts in kids mode
+  straight away, with code 1337. It only offers to put the saves back.
+- Cards that already ran KidsUI keep their choice and don't see the setup.
 
 ALREADY RUNNING KIDSUI, OR MINUI? Save inside your games first. Then copy
 only MinUI.zip to the top level of the card with your Roms and switch on. The
@@ -67,8 +89,8 @@ CHECK BEFORE YOU HAND IT OVER
 
 
 WELCOME PAGES
-The first start shows three pages about the buttons. Adult mode can show them again
-with "Code and welcome", "Welcome at next start".
+Three pages show the kid the buttons, right after the first setup. Adult mode can
+show them again with "Code and welcome", "Welcome at next start".
 
 
 WI-FI AND STICK LIGHTS
@@ -113,7 +135,7 @@ only when a save changed. Save inside the game first, as always.
   and which saves on the handheld are newer. Those stay unless you choose
   "Replace them too". The saves from before are kept as a backup first.
 - A new or erased games card: put KidsUI on it as in part 2. The first start
-  finds the backup and offers to put the saves back.
+  finds the backup and offers to put the saves back, without a code.
 - The last five copies are kept, and a few older ones, in the folder
   "KidsUI backup" on TF1. Copy that folder to a PC before you erase TF1.
 - Only saved games are copied. Games, BIOS files, settings, colours and the
@@ -171,7 +193,7 @@ For the Wi-Fi password and RetroAchievements, there is a keyboard on screen.
 
 ADULT MODE
 On the game list, hold L1 + R2 + SELECT + X together for one second.
-Enter the code: 1337. Up and down change a digit, left and right move, A confirms.
+Enter your code, 1337 if you kept it. Up and down change a digit, left and right move, A confirms.
 This opens one menu with everything in it. Left and right change a value,
 A opens or changes, B goes back.
 - Lock now: back to kids mode. Sleep and switching off lock it too.

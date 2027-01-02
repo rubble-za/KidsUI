@@ -216,7 +216,7 @@ int __wrap_fsync(int fd) {
 '''
 # src/kids.c with just enough of NextUI to compile it, to try Kids_stick()
 STUBS={'platform.h':'','api.h':'static struct { void* small; } font;\n',
-'defines.h':'#define KIDS_MODE_PATH "/nowhere"\n#define SHARED_USERDATA_PATH "/nowhere"\n#define PADDING 1\n#define BUTTON_PADDING 1\n#define PILL_SIZE 2\n#define SCALE1(x) (x)\n',
+'defines.h':'#define KIDS_MODE_PATH "/nowhere"\n#define SHARED_USERDATA_PATH "/nowhere"\n#define SYSTEM_PATH "/nowhere"\n#define PADDING 1\n#define BUTTON_PADDING 1\n#define PILL_SIZE 2\n#define SCALE1(x) (x)\n',
 'utils.h':'static inline int exists(char* p) { (void)p; return 0; }\nstatic inline void putFile(char* p, char* s) { (void)p; (void)s; }\n',
 'sdl.h':'''#include <stddef.h>
 #include <stdint.h>

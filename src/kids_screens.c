@@ -1,6 +1,6 @@
 // KidsUI: the screens shared by the game list and the adult menu (settings.elf): messages, the code screen,
-// the button test, stick calibration, colours, the welcome pages, updates, file transfer, the stick check, smooth stick
-// and the save backup.
+// the button test, stick calibration, colours, the welcome pages, updates, file transfer, the stick check, smooth stick,
+// the save backup and the first setup.
 #define _GNU_SOURCE // pipe2
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,6 +21,9 @@
 #define KIDS_IDLE (SDL_Color){48,48,48}
 
 static int kids_slept = 0;
+#define KIDS_SETTLE 800 // a page of the first setup ignores A and B this long
+static int kids_setupEnd = 0;
+static int Kids_pageTick(int* dirty, int* show_setting, uint32_t* since); // kids_setup.c
 static void Kids_afterSleep(void) { kids_slept = 1; }
 static void Kids_wasBusy(void) { // tells PWR_update() there was input just now, or it could go to sleep right away
 	PAD_reset();
@@ -127,8 +130,11 @@ static void Kids_wrongCode(void) {
 }
 
 // check: compare with the saved code. Otherwise any code is accepted and returned in out. Returns 1 when done, 0 when cancelled.
-int Kids_enterCode(SDL_Surface* screen, const char* title, char* out, int check) {
-	char digits[5] = "0000", code[5];
+// start: the digits it opens with. setup: a page of the first setup, see kids_setup.c
+static int Kids_codeScreen(SDL_Surface* screen, const char* title, char* out, int check, const char* start, int setup) {
+	char digits[5], code[5];
+	snprintf(digits, sizeof(digits), "%s", start);
+	uint32_t since = SDL_GetTicks();
 	int at = 0, dirty = 1, show_setting = 0, tries, last_left = -1;
 	char* note = "";
 	Kids_getCode(code);
@@ -140,13 +146,14 @@ int Kids_enterCode(SDL_Surface* screen, const char* title, char* out, int check)
 		int left = check ? Kids_waitLeft(&tries) : 0;
 		if (left!=last_left) { last_left = left; dirty = 1; }
 		
-		if (PAD_justPressed(BTN_B)) return 0;
+		int settled = !setup || SDL_GetTicks()-since>KIDS_SETTLE;
+		if (settled && PAD_justPressed(BTN_B)) return 0;
 		if (!left) {
 			if (PAD_justRepeated(BTN_UP)) { digits[at] = digits[at]=='9' ? '0' : digits[at]+1; note = ""; dirty = 1; }
 			else if (PAD_justRepeated(BTN_DOWN)) { digits[at] = digits[at]=='0' ? '9' : digits[at]-1; note = ""; dirty = 1; }
 			else if (PAD_justRepeated(BTN_LEFT)) { at = (at+3)%4; dirty = 1; }
 			else if (PAD_justRepeated(BTN_RIGHT)) { at = (at+1)%4; dirty = 1; }
-			else if (PAD_justPressed(BTN_A)) {
+			else if (settled && PAD_justPressed(BTN_A)) {
 				if (!check) { strcpy(out, digits); return 1; }
 				if (!strcmp(digits, code)) { unlink(KIDS_TRIES_PATH); return 1; }
 				Kids_wrongCode();
@@ -157,8 +164,13 @@ int Kids_enterCode(SDL_Surface* screen, const char* title, char* out, int check)
 			}
 		}
 		
-		PWR_update(&dirty, &show_setting, NULL, Kids_afterSleep);
-		if (kids_slept) return 0;
+		if (setup) {
+			if (!Kids_pageTick(&dirty, &show_setting, &since)) return 0;
+		}
+		else {
+			PWR_update(&dirty, &show_setting, NULL, Kids_afterSleep);
+			if (kids_slept) return 0;
+		}
 		if (dirty) {
 			GFX_clear(screen);
 			int cy = screen->h/2 - SCALE1(10);
@@ -178,6 +190,10 @@ int Kids_enterCode(SDL_Surface* screen, const char* title, char* out, int check)
 		}
 		else GFX_sync();
 	}
+}
+
+int Kids_enterCode(SDL_Surface* screen, const char* title, char* out, int check) {
+	return Kids_codeScreen(screen, title, out, check, "0000", 0);
 }
 
 ///////////////////////////////
@@ -388,3 +404,4 @@ void Kids_openAnbernic(SDL_Surface* screen) {
 #include "kids_files.c"
 #include "kids_stick.c"
 #include "kids_saves.c"
+#include "kids_setup.c"

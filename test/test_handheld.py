@@ -1,5 +1,6 @@
 """Whole-handheld tests: install, kids mode, adult mode, updates. Run as root after build.sh and setup.sh.
-usage: test_handheld.py [part ...]    Screenshots land in work/shots/."""
+usage: test_handheld.py [part ...]    Screenshots land in work/shots/.
+Most parts start with a games card that has already answered the first setup. "setup" and "install" go through it."""
 import sys,json,re,signal,zlib,threading,http.server,functools,socket,http.client
 from harness import *
 from mkpsx import disc,cue
@@ -45,11 +46,33 @@ def row(d,name): # from the top of the menu, also to an item in a submenu
     for _ in range(MAIN.index(name)): d.tap('DOWN',t=.3)
     d.shot('m_at_'+name); d.tap('A',t=1.5)
     if name=='tools': d.shot('m_tools')
+# the first setup, and the offer of saves, are settings.elf before the list
+def in_setup(d): d.until(lambda: d.running('settings.elf'),90,'setup'); time.sleep(2); d.settle()
+def page(d,key,n):
+    "press on a page of the first setup and keep a picture of what follows. A press that gets lost is made again"
+    d.shot('su_before')
+    for _ in range(3):
+        d.tap(key,t=1.5); d.settle(); d.shot(n)
+        if not d.same(n,'su_before'): return True
+        print('a press got lost in the slow emulation,',key,'again',flush=True)
+    return False
+def kid_setup(d,name='su_kid',change=None):
+    "from Who is this for?: A kid, the code, the way back in, start"
+    page(d,'A',name+'_code')
+    if change: code(d,change,False); d.shot(name+'_typed')
+    page(d,'A',name+'_hold')
+    page(d,'A',name+'_done')
+def setup_done(d):
+    d.until(lambda: d.running('nextui.elf'),90,'list after the setup'); d.settle()
 def play(d):
     d.tap('A',t=1); d.settle(); d.tap('A'); d.until(lambda: d.running('minarch.elf'),30,'game'); time.sleep(6)
 
 def install():
-    a,b=cards(); d=Device(a,b); time.sleep(2.4); d.shot('install'); d.until(lambda: d.running('nextui.elf'),90,'boot'); d.settle(); check('the welcome pages come first',d.tmp('kidsui-welcome')); through(d); d.shot('home')
+    a,b=cards(fresh=True); d=Device(a,b); time.sleep(2.4); d.shot('install'); in_setup(d); d.shot('su_install')
+    check('a new card starts with the first setup, locked underneath',b.has(S+'enable-kids-mode') and d.tmp('kidsui-setup') and not d.running('nextui.elf') and b.get(S+'kidsui-answer')==answer_text('ask').encode())
+    for i in range(3): page(d,'B',f'su_install{i+2}')
+    kid_setup(d,'su_install_kid'); setup_done(d); check('the welcome pages come first',d.tmp('kidsui-welcome')); through(d); d.shot('home')
+    check('after A kid it is locked and saved',not d.tmp('kidsui-adult') and not d.tmp('kidsui-setup') and b.get(S+'kidsui-answer')==answer_text('on').encode() and not b.has(S+'kidsui-code.txt'))
     check('installs by itself and starts in kids mode',not b.has('MinUI.zip') and b.has(S+'enable-kids-mode'))
     check('the power-on picture is replaced and the old one kept',open(a.p+'-boot/bootlogo.bmp','rb').read()==open(W+'/n/splash/bootlogo.bmp','rb').read() and a.get('bootlogo-before-kidsui.bmp')==OLD_LOGO)
     d.tap('SELECT',t=1.5); d.shot('k2'); check('SELECT does nothing in the list',d.same('home','k2'))
@@ -228,28 +251,32 @@ def updates():
     w.down(); late=threading.Timer(5,w.up); late.start(); d.tap('A',t=1); time.sleep(10); d.shot('u_late'); late.join(); check('waits for a connection that is not there yet',d.same('u_late','u_offer')); d.tap('B'); d.close()
     d=boot(a,b,battery=20); unlock(d); row(d,'update'); time.sleep(4); d.tap('A',t=1.5); d.shot('u_battery'); check('a low battery stops it',not part()); d.close()
     # a real one, with kids mode switched off by the parent
-    os.unlink(b.p+'/'+S+'enable-kids-mode'); p=TMP+'/next.zip'; open(p,'wb').write(pkg('TF2 card/MinUI.zip')); os.makedirs(TMP+'/n/.system',exist_ok=True); open(TMP+'/n/.system/kidsui-version','w').write('9.0.0\n'); ok(f'cd {TMP}/n && zip -q {p} .system/kidsui-version')
+    kids_off(b,a); p=TMP+'/next.zip'; open(p,'wb').write(pkg('TF2 card/MinUI.zip')); os.makedirs(TMP+'/n/.system',exist_ok=True); open(TMP+'/n/.system/kidsui-version','w').write('9.0.0\n'); ok(f'cd {TMP}/n && zip -q {p} .system/kidsui-version')
     w.offer('9.0.0',open(p,'rb').read()); b.put('mine','Saves/GB/Puzzle Pond.gb.sav'); d=boot(a,b); d.combo(*COMBO); in_menu(d); row(d,'update'); time.sleep(4); d.shot('u_real'); d.tap('A'); d.until(lambda: not d.on,90,'update'); check('downloads, then restarts',b.has('MinUI.zip') and d.ran('power')==['reboot']); d.close()
     d=Device(a,b); time.sleep(2.4); d.shot('u_install'); d.until(lambda: d.running('nextui.elf'),90,'boot'); d.settle(); check('an update does not show the welcome',not d.tmp('kidsui-welcome'))
     check('the update is installed',b.get('.system/kidsui-version')==b'9.0.0\n' and not b.has('MinUI.zip')); check('saves and the kids mode choice are kept',b.get('Saves/GB/Puzzle Pond.gb.sav')==b'mine' and not b.has(S+'enable-kids-mode')); d.close(); w.down()
 def layouts():
     a,b=cards(); d=Device(a,None); d.until(lambda: d.ran('stock-menu'),40,'stock'); check('without the games card the Anbernic menu opens',True); d.close()
-    a,_=cards(False); a.put(pkg('TF2 card/MinUI.zip'),'MinUI.zip'); add_games(a); a.put('x','anbernic/x')
+    a,_=cards(False); a.put(pkg('TF2 card/MinUI.zip'),'MinUI.zip'); add_games(a); a.put('x','anbernic/x'); answered(a)
     for n in ('one card installs','one card starts again'): d=boot(a,None); check(n,not a.has('MinUI.zip') and a.has('.system/h700/bin/nextui.elf') and not d.ran('stock-menu')); d.close()
     old=T+'/../release/KidsUI-0.2.0-RG40XX.zip'
     if os.path.exists(old):
-        a,b=cards(); a.put(pkg('TF1 card/dmenu.bin',old),'dmenu.bin'); z=zipfile.ZipFile(io.BytesIO(pkg('TF2 card/MinUI.zip',old))); z.extractall(b.p); sh(f'chmod -R a+x {b.p}/.system'); b.put('2468',S+'kidsui-code.txt'); b.put('mine','Saves/GB/Puzzle Pond.sav')
-        d=boot(a,b); d.shot('o_first'); check('a 0.2 card upgrades with only the games card changed',a.get('dmenu.bin')==pkg('TF1 card/dmenu.bin') and open(a.p+'-boot/bootlogo.bmp','rb').read()==open(W+'/n/splash/bootlogo.bmp','rb').read() and b.has('.system/h700') and b.has(S+'enable-kids-mode')); time.sleep(3); check('old parts are removed, code and saves stay',not b.has('.system/rg35xxplus') and b.get(S+'kidsui-code.txt')==b'2468' and b.get('Saves/GB/Puzzle Pond.sav')==b'mine')
+        a,b=cards(fresh=True); a.put(pkg('TF1 card/dmenu.bin',old),'dmenu.bin'); z=zipfile.ZipFile(io.BytesIO(pkg('TF2 card/MinUI.zip',old))); z.extractall(b.p); sh(f'chmod -R a+x {b.p}/.system'); b.put('2468',S+'kidsui-code.txt'); b.put('mine','Saves/GB/Puzzle Pond.sav')
+        d=boot(a,b); d.shot('o_first'); check('a 0.2 card gets no setup',not d.tmp('kidsui-setup')); check('a 0.2 card upgrades with only the games card changed',a.get('dmenu.bin')==pkg('TF1 card/dmenu.bin') and open(a.p+'-boot/bootlogo.bmp','rb').read()==open(W+'/n/splash/bootlogo.bmp','rb').read() and b.has('.system/h700') and b.has(S+'enable-kids-mode')); time.sleep(3); check('old parts are removed, code and saves stay',not b.has('.system/rg35xxplus') and b.get(S+'kidsui-code.txt')==b'2468' and b.get('Saves/GB/Puzzle Pond.sav')==b'mine')
         unlock(d,'2468'); check('the parent\'s own code still works',d.tmp('kidsui-adult')); d.close(); d=boot(a,b); check('and it starts again',True); d.close()
     new=zipfile.ZipFile(io.BytesIO(pkg('TF2 card/MinUI.zip'))); version=new.read('.system/kidsui-version')
     check('NextUI\'s button test is not in the package',not any(n.startswith('Tools/h700/Input.pak') for n in new.namelist()))
-    for v in ('0.3.1','0.3.2','0.3.3','0.3.4','0.3.5','0.3.6','0.3.7','0.3.8','0.3.9','0.3.10','0.4.0','0.4.2'):
+    for v,kids in [(v,True) for v in ('0.3.1','0.3.2','0.3.3','0.3.4','0.3.5','0.3.6','0.3.7','0.3.8','0.3.9','0.3.10','0.4.0','0.4.2','0.4.3')]+[('0.4.3',False)]:
         older=T+f'/../release/KidsUI-{v}-RG40XX.zip'
         if not os.path.exists(older) or os.path.realpath(older)==os.path.realpath(PKG): continue
-        a,b=cards(); a.put(pkg('TF1 card/dmenu.bin',older),'dmenu.bin'); zipfile.ZipFile(io.BytesIO(pkg('TF2 card/MinUI.zip',older))).extractall(b.p); sh(f'chmod -R a+x {b.p}/.system {b.p}/Tools')
-        b.put(v+'\n',S+'kidsui-version'); b.put('1',S+'enable-kids-mode'); b.put('2468',S+'kidsui-code.txt')
-        d=boot(a,b); check(f'a {v} card upgrades',b.get('.system/kidsui-version')==version and b.get(S+'kidsui-version')==version and not b.has('MinUI.zip')); check('NextUI\'s button test is removed',not b.has('Tools/h700/Input.pak')); check('kids mode and the code are kept',b.has(S+'enable-kids-mode') and b.get(S+'kidsui-code.txt')==b'2468' and b'kidsui-tool' in b.get('Tools/h700/Settings.pak/launch.sh'))
-        unlock(d,'2468'); check('and the code opens the adult menu',d.tmp('kidsui-adult')); d.close()
+        a,b=cards(fresh=True); a.put(pkg('TF1 card/dmenu.bin',older),'dmenu.bin'); zipfile.ZipFile(io.BytesIO(pkg('TF2 card/MinUI.zip',older))).extractall(b.p); sh(f'chmod -R a+x {b.p}/.system {b.p}/Tools')
+        b.put(v+'\n',S+'kidsui-version'); b.put('2468',S+'kidsui-code.txt')
+        if kids: b.put('1',S+'enable-kids-mode')
+        what=f'a {v} card' + ('' if kids else ' with kids mode off')
+        d=boot(a,b); check(f'{what} upgrades',b.get('.system/kidsui-version')==version and b.get(S+'kidsui-version')==version and not b.has('MinUI.zip')); check('NextUI\'s button test is removed',not b.has('Tools/h700/Input.pak'))
+        check(f'{what}: no first setup, kids mode and the code are kept',not d.tmp('kidsui-setup') and b.has(S+'enable-kids-mode')==kids and b.get(S+'kidsui-answer')==answer_text('on' if kids else 'off').encode() and b.get(S+'kidsui-code.txt')==b'2468' and b'kidsui-tool' in b.get('Tools/h700/Settings.pak/launch.sh'))
+        if kids: unlock(d,'2468'); check('and the code opens the adult menu',d.tmp('kidsui-adult'))
+        d.close()
 def wifi():
     a,b=cards(); conf='.userdata/h700/wifi/wpa_supplicant.conf'; net=b'ctrl_interface=/tmp/wifi/sockets\nnetwork={\n\tssid="Home"\n\tpsk="not a real one"\n}\n'; b.put(net,conf)
     def last(v): # what Wi-Fi was last told
@@ -593,16 +620,20 @@ def saves():
         g=Card('tf2',1000); g.put(pkg('TF2 card/MinUI.zip'),'MinUI.zip'); add_games(g)
         if saved: g.put('mine','Saves/GB/Puzzle Pond.gb.sav')
         os.path.exists(a.p+'/nextui-h700.log') and os.unlink(a.p+'/nextui-h700.log')
-        d=boot(a,g,welcome=False); time.sleep(4); d.settle(); return g,d
+        d=Device(a,g)
+        if saved: d.until(lambda: d.running('nextui.elf'),90,'boot')
+        else: d.until(lambda: d.running('settings.elf'),90,'offer')
+        time.sleep(6); d.settle(); return g,d
     mark=S+'kidsui-restore-offer'
     g,d=fresh(); d.shot('sv_offer'); check('a fresh games card is offered the saves',g.has(mark) and d.tmp('kidsui-welcome') and not g.has(ONE))
-    d.tap('B',t=2); d.settle(); d.shot('sv_offer_no'); check('B: not now, and the welcome pages follow',not g.has(mark) and not g.has(ONE) and not d.same('sv_offer','sv_offer_no')); d.close()
+    check('beside a card that says on it is locked at once, without a setup',g.has(S+'enable-kids-mode') and g.get(S+'kidsui-answer')==answer_text('on').encode() and not d.tmp('kidsui-setup') and not d.tmp('kidsui-adult'))
+    d.tap('B',t=2); setup_done(d); d.shot('sv_offer_no'); check('B: not now, and the welcome pages follow',not g.has(mark) and not g.has(ONE) and not d.same('sv_offer','sv_offer_no')); d.close()
     g,d=fresh(); d.tap('A',t=1); time.sleep(5); d.settle(); d.shot('sv_offer_done'); check('A: the saves are put back',g.get(ONE) is not None and g.get(TWO)==b'rabbit')
-    d.tap('A',t=2); d.settle(); check('then the welcome pages',not g.has(mark) and d.tmp('kidsui-welcome')); through(d); d.close()
+    d.tap('A',t=2); setup_done(d); check('then the welcome pages',not g.has(mark) and d.tmp('kidsui-welcome')); through(d); d.close()
     g,d=fresh(True); d.shot('sv_offer_none'); check('a games card with saves is not offered anything',not g.has(mark) and d.same('sv_offer_none','sv_offer_no') and g.get(ONE)==b'mine'); d.close()
 
     # one card
-    a,_=cards(False); a.put(pkg('TF2 card/MinUI.zip'),'MinUI.zip'); add_games(a); d=boot(a,None); a.put('only one',ONE)
+    a,_=cards(False); a.put(pkg('TF2 card/MinUI.zip'),'MinUI.zip'); add_games(a); answered(a); d=boot(a,None); a.put('only one',ONE)
     play(d); quit(); time.sleep(6); check('one card: no automatic backup',not a.has('KidsUI backup'))
     unlock(d); row(d,'saves'); time.sleep(3); d.settle()
     def full(): # its title is where the two-card screen has it
@@ -665,7 +696,7 @@ def nogames():
     except Exception as e: print(e,flush=True)
     check('holding POWER switches it off',d.ran('power')==['poweroff']); d.close()
 
-    os.unlink(b.p+'/'+S+'enable-kids-mode'); d=boot(a,b); shot('ng_off'); check('kids mode off: the same as for adults',same_top('ng_off','ng_adult') and crashes(b)==0)
+    kids_off(b,a); d=boot(a,b); shot('ng_off'); check('kids mode off: the same as for adults',same_top('ng_off','ng_adult') and crashes(b)==0)
     d.tap('MENU',t=1.5); in_menu(d); check('and MENU opens the menu without a code',not d.tmp('kidsui-adult')); d.tap('B',t=2); in_list(d); d.close()
 
     a,b=cards(False); os.makedirs(b.p+'/Roms/Game Boy (GB)/Empty Folder'); d=boot(a,b); shot('ng_console')
@@ -673,7 +704,7 @@ def nogames():
     d.tap('L1'); d.tap('R1'); shot('ng_folder2'); check('L1 and R1 in it change nothing',pid()==p and d.same('ng_folder2','ng_folder') and crashes(b)==0)
     d.tap('B',t=1.5); shot('ng_sub2'); check('B goes back out',d.same('ng_sub2','ng_sub') and pid()==p and crashes(b)==0); d.close()
 
-    a,_=cards(False); a.put(pkg('TF2 card/MinUI.zip'),'MinUI.zip'); d=boot(a,None); shot('ng_one')
+    a,_=cards(False); a.put(pkg('TF2 card/MinUI.zip'),'MinUI.zip'); answered(a); d=boot(a,None); shot('ng_one')
     check('one card without games: the list shows',d.same('ng_one','ng_kids') and crashes(a)==0 and not d.ran('stock-menu')); d.close()
 
     a,b=cards(False); d=boot(a,b); hdmi=R+'/sys/class/extcon/hdmi'; os.makedirs(hdmi,exist_ok=True)
@@ -741,9 +772,95 @@ def powersafe():
     close_menu(); menu(); time.sleep(2); close_menu(); quit(); time.sleep(3); check('and not rewritten when unchanged',stamp(SRM)==first)
     again(); menu(); check('it loads again',saved(expect(9,plain),SRM,rzip)); close_menu(); quit(); d.close()
     form(3); d=boot(a,b); play(d); menu(); check('back to the plain format: the same name is written plain',saved(expect(10,plain),SRM)); close_menu(); quit(); check('and no temporary file is left',not temps()); d.close()
+def setup():
+    "The first setup: every step done and skipped, A kid and Me, and what a lost or damaged answer gives"
+    G=S+'kidsui-answer'; SWITCH=S+'enable-kids-mode'; HOLD=S+'kidsui-show-hold'; CODE=S+'kidsui-code.txt'
+    said=lambda c: (c.get(G) or b'').decode(errors='replace')
+    def copy(a,c): return f"KidsUI setup/{(c.get(S+'kidsui-card') or b'').decode().strip()}.txt"
+    def start(a,b):
+        d=Device(a,b); in_setup(d); return d
+
+    # every step skipped, then A kid
+    a,b=cards(fresh=True); d=start(a,b); d.shot('su_wifi_step')
+    check('a fresh card gets the setup',d.tmp('kidsui-setup') and d.tmp('kidsui-adult') and said(b)==answer_text('ask') and b.has(SWITCH) and not a.has('KidsUI setup'))
+    page(d,'B','su_colour_step'); page(d,'B','su_stick_step'); page(d,'B','su_who')
+    d.tap('B',t=1.5); d.settle(); d.shot('su_who_b'); check('there is no way past the question',d.same('su_who','su_who_b'))
+    page(d,'DOWN','su_who_me'); page(d,'UP','su_who_kid'); check('A kid is selected first',d.same('su_who','su_who_kid') and not d.same('su_who','su_who_me'))
+    d.close()
+    # switched off half way
+    d=start(a,b); d.shot('su_again'); check('switching off half way brings it back',d.same('su_again','su_wifi_step') and said(b)==answer_text('ask') and b.has(SWITCH))
+    # every step done
+    open(R+'/run/wifi-scan','w').close()
+    page(d,'A','su_wifi'); time.sleep(5); d.settle(); d.shot('su_wifi'); page(d,'B','su_after_wifi'); check('the Wi-Fi page opens, and B goes on to the next step',not d.same('su_wifi','su_wifi_step') and d.same('su_after_wifi','su_colour_step'))
+    page(d,'A','su_colours'); d.tap('RIGHT',t=1); page(d,'A','su_after_colours'); check('a colour is picked',b'color2=' in (b.get(S+'minuisettings.txt') or b'') and not d.same('su_after_colours','su_colours'))
+    page(d,'A','su_calibrate'); d.tap('A',t=2.5)
+    for x,y in ((3000,0),(0,2600),(-2200,0),(0,-2900),(0,0)): d.axis(2,x); d.axis(3,y); time.sleep(.4)
+    d.tap('A',t=1.5); d.tap('A',t=1.5); d.settle(); d.shot('su_saved_stick'); page(d,'A','su_who2'); check('the stick is calibrated',b.has(S+'kidsui-stick.txt'))
+    # sleep in the middle, on the question and on the code page
+    d.nap(); d.settle(); d.shot('su_slept'); check('sleep stays in the setup',d.running('settings.elf') and d.same('su_slept','su_who2') and d.tmp('kidsui-adult'))
+    page(d,'A','su_code'); d.nap(); d.settle(); d.shot('su_slept_code'); check('also on the code page',d.running('settings.elf') and d.same('su_slept_code','su_code'))
+    page(d,'B','su_back'); check('B on the code page goes back to the question',not d.same('su_back','su_code'))
+    page(d,'A','su_code2'); code(d,'1111',False); d.shot('su_code_typed'); page(d,'A','su_hold')
+    for k in COMBO: d.ev(k,1)
+    time.sleep(2.5); d.settle(); d.shot('su_hold_lit')
+    for k in COMBO: d.ev(k,0)
+    time.sleep(1); d.settle(); d.shot('su_thats_it')
+    check('the four buttons light up while pressed',not d.same('su_hold_lit','su_hold') and not d.same('su_hold_lit','su_thats_it'))
+    check('and after a second it says that is it',not d.same('su_thats_it','su_hold') and d.running('settings.elf'))
+    check('nothing is saved before START',said(b)==answer_text('ask') and not b.has(CODE))
+    page(d,'A','su_welcome'); setup_done(d)
+    new=(b.get(CODE) or b'').decode(); print('code',new)
+    check('A kid: saved on both cards, with the changed code',said(b)==answer_text('on') and a.get(copy(a,b))==answer_text('on').encode() and new=='2448' and not d.tmp('kidsui-setup') and not d.tmp('kidsui-adult'))
+    check('then the welcome pages',d.tmp('kidsui-welcome')); through(d); unlock(d,new); check('and the new code opens the menu',d.tmp('kidsui-adult')); d.close()
+
+    # lost and damaged, two cards, kids mode on
+    for what,data in (('lost',None),('damaged',b'KidsUI answ')):
+        if data is None: os.unlink(b.p+'/'+G)
+        else: b.put(data,G)
+        os.unlink(b.p+'/'+SWITCH); d=boot(a,b); check(f'a {what} answer beside a copy that says on: kids mode is on',b.has(SWITCH) and said(b)==answer_text('on') and not d.tmp('kidsui-setup') and not d.tmp('kidsui-adult')); d.close()
+    os.unlink(b.p+'/'+G); os.unlink(a.p+'/'+copy(a,b)); os.unlink(b.p+'/'+SWITCH); d=boot(a,b); check('both answers gone: on',b.has(SWITCH) and said(b)==answer_text('on') and a.get(copy(a,b))==answer_text('on').encode() and not d.tmp('kidsui-setup')); d.close()
+
+    # fresh cards beside a system card that says on, and an empty one
+    g=Card('tf2b',1000); g.put(pkg('TF2 card/MinUI.zip'),'MinUI.zip'); add_games(g); d=boot(a,g,welcome=False)
+    check('a fresh games card beside a card that is on is locked at once',g.has(SWITCH) and said(g)==answer_text('on') and not d.tmp('kidsui-setup') and not d.tmp('kidsui-adult')); d.close()
+
+    # Me
+    a,b=cards(False,fresh=True); d=start(a,b); d.shot('su_empty'); check('an empty games card gets the setup too',d.tmp('kidsui-setup'))
+    for i in range(3): page(d,'B',f'su_me{i}')
+    page(d,'DOWN','su_me_selected'); page(d,'A','su_off_page'); page(d,'B','su_off_back'); check('B goes back from Kids mode is off',d.same('su_off_back','su_me2'))
+    page(d,'DOWN','su_me_selected2'); page(d,'A','su_off_page2'); page(d,'A','su_me_done'); setup_done(d); d.shot('su_me_list')
+    check('Me: kids mode is off on both cards, the list is open, without the welcome pages',said(b)==answer_text('off') and a.get(copy(a,b))==answer_text('off').encode() and not b.has(SWITCH) and b.has(HOLD) and not b.has(S+'kidsui-welcome') and not d.tmp('kidsui-welcome') and not d.tmp('kidsui-setup'))
+    d.tap('MENU',t=1.5); in_menu(d); d.shot('su_menu_off'); check('MENU opens the menu without a code',not d.tmp('kidsui-adult')); d.tap('DOWN',t=.5); d.settle(); d.shot('su_menu_off_mode'); d.close()
+    d=boot(a,b); d.shot('su_me_again'); check('and stays off after a restart',not b.has(SWITCH) and not d.tmp('kidsui-setup') and said(b)==answer_text('off'))
+    d.tap('MENU',t=1.5); in_menu(d); d.tap('DOWN',t=.5); page(d,'A','su_later_hold'); d.shot('su_later_hold')
+    check('switching kids mode on later shows the way back in',said(b)==answer_text('on') and b.has(SWITCH) and b.has(HOLD))
+    page(d,'A','su_later_menu'); check('once, and the welcome pages come at the next start',not b.has(HOLD) and b.has(S+'kidsui-welcome') and not d.same('su_later_menu','su_later_hold'))
+    d.tap('A',t=1.5); d.settle(); check('off again',said(b)==answer_text('off') and a.get(copy(a,b))==answer_text('off').encode() and not b.has(SWITCH))
+    d.tap('A',t=1.5); d.settle(); d.shot('su_later_again'); check('and on again without the page',said(b)==answer_text('on') and d.same('su_later_again','su_later_menu'))
+    d.tap('A',t=1.5); d.settle(); d.tap('B',t=2); in_list(d); d.close()
+
+    # lost and damaged, two cards, kids mode off
+    for what,data in (('lost',None),('damaged',b'KidsUI answer 1 on\nmore')):
+        if data is None: os.unlink(b.p+'/'+G)
+        else: b.put(data,G)
+        d=boot(a,b); check(f'a {what} answer beside a copy that says off: kids mode stays off',not b.has(SWITCH) and said(b)==answer_text('off') and not d.tmp('kidsui-setup')); d.close()
+    g=Card('tf2b',1000); g.put(pkg('TF2 card/MinUI.zip'),'MinUI.zip'); add_games(g); d=start(a,g)
+    check('a fresh games card beside one that is off gets the setup',d.tmp('kidsui-setup') and said(g)==answer_text('ask')); d.close()
+
+    # one card
+    a,_=cards(False,fresh=True); a.put(pkg('TF2 card/MinUI.zip'),'MinUI.zip'); add_games(a); d=start(a,None)
+    for i in range(3): page(d,'B',f'su_one{i}')
+    kid_setup(d,'su_one_kid'); setup_done(d); through(d)
+    check('one card: set up, with the copy on the same card',said(a)==answer_text('on') and a.get(copy(a,a))==answer_text('on').encode() and not d.tmp('kidsui-adult')); d.close()
+    os.unlink(a.p+'/'+G); os.unlink(a.p+'/'+SWITCH); d=boot(a,None); check('one card, answer lost: on',a.has(SWITCH) and said(a)==answer_text('on')); d.close()
+    kids_off(a); os.unlink(a.p+'/'+G); d=boot(a,None); check('one card, lost while off: stays off',not a.has(SWITCH) and said(a)==answer_text('off')); d.close()
+
+    # a card from 0.4.3 never sees it
+    a,b=cards(fresh=True); b.put('0.4.3\n',S+'kidsui-version'); b.put('1\n',SWITCH); d=boot(a,b); d.shot('su_updated')
+    check('an updated card never sees the setup',not d.tmp('kidsui-setup') and said(b)==answer_text('on') and 'starting the setup' not in (b.get('.userdata/h700/logs/launch.txt') or b'').decode()); d.close()
 import io
 from urllib.parse import quote
-parts=dict(install=install,welcome=welcome,colours=colours,adult=adult,controls=controls,anbernic=anbernic,updates=updates,layouts=layouts,wifi=wifi,lights=lights,stickcheck=stickcheck,stickfreeze=lambda: stickcheck(True),stickfix=stickfix,stickmenu=stickmenu,files=files,sleep=sleep,discs=discs,keyboard=keyboard,saves=saves,powersafe=powersafe,nogames=nogames)
+parts=dict(setup=setup,install=install,welcome=welcome,colours=colours,adult=adult,controls=controls,anbernic=anbernic,updates=updates,layouts=layouts,wifi=wifi,lights=lights,stickcheck=stickcheck,stickfreeze=lambda: stickcheck(True),stickfix=stickfix,stickmenu=stickmenu,files=files,sleep=sleep,discs=discs,keyboard=keyboard,saves=saves,powersafe=powersafe,nogames=nogames)
 for n in sys.argv[1:] or parts:
     print('--',n,flush=True)
     try: parts[n]()
