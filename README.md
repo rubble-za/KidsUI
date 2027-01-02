@@ -35,7 +35,9 @@ It is a software lock. Someone who takes the cards out can get around it.
 2. Scan the code with a phone, or type the address into a browser and enter the PIN.
 3. Press **Upload** in Games. Every game goes to the folder of its console.
 
-It only runs while that screen is open, with a new PIN every time. The connection isn't encrypted, so use it at home. Chrome therefore blocks the download of single games and saves: open its list of downloads and choose "Download insecure file".
+The card can start out empty. Until there is a game on it, the list says "No games yet" and everything else works. Leave the adult menu after uploading and the games are there, without a restart.
+
+File transfer only runs while its screen is open, with a new PIN every time. The connection isn't encrypted, so use it at home. Chrome therefore blocks the download of single games and saves: open its list of downloads and choose "Download insecure file".
 
 ### Save backup
 
@@ -76,6 +78,10 @@ The stick lights are dark, pulse green while charging and are steady green when 
 ### Updates
 
 Choose **Updates** in the adult menu. It only looks when you ask it to, and only installs updates signed by this project. Games and in-game saves stay.
+
+### If the menu cannot start
+
+If the menu crashes five times in a row right after starting, the handheld switches itself off instead of staying black. The guide says what to do then.
 
 Everything else, such as what to check before you hand it over and what to do when something goes wrong, is in the guide: [READ ME FIRST](package/READ%20ME%20FIRST.txt).
 

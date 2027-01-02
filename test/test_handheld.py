@@ -243,7 +243,7 @@ def layouts():
         unlock(d,'2468'); check('the parent\'s own code still works',d.tmp('kidsui-adult')); d.close(); d=boot(a,b); check('and it starts again',True); d.close()
     new=zipfile.ZipFile(io.BytesIO(pkg('TF2 card/MinUI.zip'))); version=new.read('.system/kidsui-version')
     check('NextUI\'s button test is not in the package',not any(n.startswith('Tools/h700/Input.pak') for n in new.namelist()))
-    for v in ('0.3.1','0.3.2','0.3.3','0.3.4','0.3.5','0.3.6','0.3.7','0.3.8','0.3.9','0.3.10','0.4.0'):
+    for v in ('0.3.1','0.3.2','0.3.3','0.3.4','0.3.5','0.3.6','0.3.7','0.3.8','0.3.9','0.3.10','0.4.0','0.4.2'):
         older=T+f'/../release/KidsUI-{v}-RG40XX.zip'
         if not os.path.exists(older) or os.path.realpath(older)==os.path.realpath(PKG): continue
         a,b=cards(); a.put(pkg('TF1 card/dmenu.bin',older),'dmenu.bin'); zipfile.ZipFile(io.BytesIO(pkg('TF2 card/MinUI.zip',older))).extractall(b.p); sh(f'chmod -R a+x {b.p}/.system {b.p}/Tools')
@@ -611,6 +611,85 @@ def saves():
         if full(): break
         print('a press got lost or doubled in the slow emulation, opening it again',flush=True); d.tap('B',t=2); d.tap('B',t=2); in_list(d); d.tap('MENU',t=1.5); in_menu(d); row(d,'saves'); time.sleep(3); d.settle()
     check('one card: the Save backup screen opens',full()); d.tap('A',t=2); d.tap('X',t=2); d.shot('sv_onecard2'); check('one card: the screen says why, and offers nothing else',d.same('sv_onecard','sv_onecard2') and not a.has('KidsUI backup')); d.close()
+def crashes(b): return sum(int(x)>=128 for x in re.findall(r'nextui\.elf exited (\d+)',(b.get('.userdata/h700/logs/launch.txt') or b'').decode(errors='replace')))
+def nogames():
+    "a games card without games: the list says so and nothing crashes, and a menu that always crashes switches the handheld off"
+    a,b=cards(False); d=boot(a,b,welcome=False); GBC='Roms/Game Boy Color (GBC)/'; GAME=GBC+'Upload Test.gbc'
+    pid=lambda: d.procs().get('nextui.elf')
+    def shot(n): time.sleep(1); d.settle(); d.shot(n)
+    def still(sec=10): p=pid(); time.sleep(sec); return p is not None and pid()==p
+    try:
+        if d.tmp('kidsui-welcome'): through(d)
+        shot('ng_kids'); drawn=True
+    except Exception as e: print(e,flush=True); drawn=False
+    check('no games: the list draws',drawn); ran=still(); check('and the menu keeps running, without a crash',ran and crashes(b)==0)
+    if not (drawn and ran): d.close(); return
+    p=pid()
+    for k in ('L1','R1','A','B','UP','DOWN','LEFT','RIGHT','X','SELECT'): d.tap(k)
+    shot('ng_keys'); check('the buttons change nothing',pid()==p and d.same('ng_kids','ng_keys'))
+    d.tap('MENU',t=1.5); shot('ng_colours'); check('MENU opens the colours without a code',not d.same('ng_colours','ng_kids') and not d.tmp('kidsui-adult'))
+    d.tap('B',t=1); shot('ng_back'); check('and B comes back to the same picture',d.same('ng_back','ng_kids'))
+    d.nap(); shot('ng_woke'); check('sleep and wake keep the picture',d.same('ng_woke','ng_kids'))
+    unlock(d); d.tap('B',t=2); in_list(d); shot('ng_adult'); check('adult mode says how to add games',not d.same('ng_adult','ng_kids') and crashes(b)==0)
+    d.tap('SELECT',t=1.5); shot('ng_switcher'); d.tap('SELECT',t=1.5); shot('ng_switched'); check('the empty game switcher opens and closes',not d.same('ng_switcher','ng_adult') and d.same('ng_switched','ng_adult') and crashes(b)==0)
+
+    # a game comes and goes through File transfer, without a restart
+    def server(): return d.procs().get('kidsui-files.elf')
+    def req(method,path,body=None,cookie=None):
+        c=http.client.HTTPConnection('127.0.0.1',80,timeout=20); h={'X-KidsUI':'1'}
+        if cookie: h['Cookie']=cookie
+        c.request(method,path,body,h); r=c.getresponse(); out=(r.status,r.getheader('Set-Cookie'),r.read()); c.close(); return out
+    def transfer(method,path,body=None): # opens the screen, signs in, asks, and goes back to the list
+        open(R+'/run/wifi-online','w').close(); d.tap('MENU',t=1.5); in_menu(d); row(d,'files')
+        def reachable():
+            try: socket.create_connection(('127.0.0.1',80),timeout=2).close(); return True
+            except OSError: return False
+        d.until(lambda: server() and reachable(),40,'file transfer'); time.sleep(2); d.settle()
+        pin=[v for v in open(f'/proc/{server()}/environ','rb').read().split(b'\0') if v.startswith(b'KIDSUI_PIN=')][0][11:].decode()
+        st=req(method,path,body,req('POST','/api/login',pin)[1].split(';')[0])[0]
+        time.sleep(2); d.tap('B',t=2.5); d.tap('B',t=2); in_list(d)
+        os.unlink(R+'/run/wifi-online'); time.sleep(12); d.settle(); return st # or its Wi-Fi sign alone would make the pictures differ
+    subprocess.run(['python3',T+'/mkrom.py',TMP+'/rom'],check=True); rom=open(TMP+'/rom','rb').read()
+    st=transfer('PUT',f'/api/file?path={quote(GAME)}&parents=1',rom); shot('ng_game')
+    check('a game sent over File transfer shows up without a restart',st==200 and b.get(GAME)==rom and not d.same('ng_game','ng_adult') and d.ran('power')==[])
+    play(d); check('and it starts',d.running('minarch.elf'))
+    d.tap('MENU',t=3); d.tap('DOWN',t=1.5); d.tap('DOWN',t=1.5); d.tap('A',t=1.5); d.tap('DOWN',t=1.5); d.tap('A',t=1) # in adult mode Options is above Quit
+    d.until(lambda: not d.running('minarch.elf') and d.running('nextui.elf'),60,'quit'); d.settle(); d.tap('B',t=2); d.settle()
+    st=transfer('DELETE',f'/api/item?path={quote(GAME)}'); shot('ng_gone')
+    check('the last game gone: the empty list is back',st==200 and not b.has(GAME) and d.same('ng_gone','ng_adult') and crashes(b)==0)
+    check('with the empty console folder still there',os.path.isdir(b.p+'/'+GBC))
+
+    d.nap(); shot('ng_locked'); check('sleep locks it, with the kids\' text',not d.tmp('kidsui-adult') and d.same('ng_locked','ng_kids') and crashes(b)==0)
+    d.ev('POWER',1); time.sleep(2.5); d.ev('POWER',0)
+    try: d.until(lambda: not d.on,60,'power off')
+    except Exception as e: print(e,flush=True)
+    check('holding POWER switches it off',d.ran('power')==['poweroff']); d.close()
+
+    os.unlink(b.p+'/'+S+'enable-kids-mode'); d=boot(a,b); shot('ng_off'); check('kids mode off: the same as for adults',same_top('ng_off','ng_adult') and crashes(b)==0)
+    d.tap('MENU',t=1.5); in_menu(d); check('and MENU opens the menu without a code',not d.tmp('kidsui-adult')); d.tap('B',t=2); in_list(d); d.close()
+
+    a,b=cards(False); os.makedirs(b.p+'/Roms/Game Boy (GB)/Empty Folder'); d=boot(a,b); shot('ng_console')
+    d.tap('A',t=1.5); shot('ng_sub'); p=pid(); d.tap('A',t=1.5); shot('ng_folder'); check('an empty folder says so',not d.same('ng_folder','ng_sub') and not d.same('ng_folder','ng_console') and pid()==p and crashes(b)==0)
+    d.tap('L1'); d.tap('R1'); shot('ng_folder2'); check('L1 and R1 in it change nothing',pid()==p and d.same('ng_folder2','ng_folder') and crashes(b)==0)
+    d.tap('B',t=1.5); shot('ng_sub2'); check('B goes back out',d.same('ng_sub2','ng_sub') and pid()==p and crashes(b)==0); d.close()
+
+    a,_=cards(False); a.put(pkg('TF2 card/MinUI.zip'),'MinUI.zip'); d=boot(a,None); shot('ng_one')
+    check('one card without games: the list shows',d.same('ng_one','ng_kids') and crashes(a)==0 and not d.ran('stock-menu')); d.close()
+
+    a,b=cards(False); d=boot(a,b); hdmi=R+'/sys/class/extcon/hdmi'; os.makedirs(hdmi,exist_ok=True)
+    try:
+        for v,what in (('1','plugging in'),('0','unplugging')):
+            p=pid(); open(hdmi+'/state','w').write(v+'\n')
+            try: d.until(lambda: pid() not in (None,p),40,'restart'); time.sleep(8); ran=still(5)
+            except Exception as e: print(e,flush=True); ran=False
+            check(f'HDMI {what} with an empty list restarts the menu without a crash',ran and crashes(b)==0)
+    finally: shutil.rmtree(hdmi,ignore_errors=True)
+    d.close()
+
+    b.put('#!/bin/sh\nkill -SEGV $$\n','.system/h700/bin/nextui.elf'); d=Device(a,b)
+    try: d.until(lambda: not d.on,90,'switch off')
+    except Exception as e: print(e,flush=True)
+    check('a menu that always crashes switches the handheld off',d.ran('power')==['poweroff'] and crashes(b)==5); d.close()
 def powersafe():
     "saves: written only when changed, whole, plain and compressed, and the space set aside for a full card"
     a,b=cards(); GB='Saves/GB/'; SAV=GB+'Puzzle Pond.gb.sav'; SRM=GB+'Puzzle Pond.srm'; R4=S+'kidsfree.'
@@ -664,7 +743,7 @@ def powersafe():
     form(3); d=boot(a,b); play(d); menu(); check('back to the plain format: the same name is written plain',saved(expect(10,plain),SRM)); close_menu(); quit(); check('and no temporary file is left',not temps()); d.close()
 import io
 from urllib.parse import quote
-parts=dict(install=install,welcome=welcome,colours=colours,adult=adult,controls=controls,anbernic=anbernic,updates=updates,layouts=layouts,wifi=wifi,lights=lights,stickcheck=stickcheck,stickfreeze=lambda: stickcheck(True),stickfix=stickfix,stickmenu=stickmenu,files=files,sleep=sleep,discs=discs,keyboard=keyboard,saves=saves,powersafe=powersafe)
+parts=dict(install=install,welcome=welcome,colours=colours,adult=adult,controls=controls,anbernic=anbernic,updates=updates,layouts=layouts,wifi=wifi,lights=lights,stickcheck=stickcheck,stickfreeze=lambda: stickcheck(True),stickfix=stickfix,stickmenu=stickmenu,files=files,sleep=sleep,discs=discs,keyboard=keyboard,saves=saves,powersafe=powersafe,nogames=nogames)
 for n in sys.argv[1:] or parts:
     print('--',n,flush=True)
     try: parts[n]()

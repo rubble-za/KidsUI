@@ -75,6 +75,15 @@ int Kids_ask(SDL_Surface* screen, const char* title, const char* message, const 
 	}
 }
 
+// a list without entries, drawn by the game list under its own hints. The kid is never told a button or a code
+void Kids_noGames(SDL_Surface* screen, int root) {
+	const char* message = !root ? NULL : Kids_isLocked() ? "Ask a grown-up to add some." : "Press MENU, then File transfer,\nto add some from a phone or computer.";
+	int lines = !message ? 0 : strchr(message, '\n') ? 2 : 1;
+	int y = screen->h/2 - SCALE1(lines ? (14+18*lines)/2 : 0); // title and message are centred together
+	Kids_text(screen, font.large, root ? "No games yet" : "No games in here", COLOR_WHITE, screen->w/2, y);
+	if (message) Kids_lines(screen, font.medium, message, COLOR_LIGHT_TEXT, y+SCALE1(24));
+}
+
 ///////////////////////////////
 // the code
 

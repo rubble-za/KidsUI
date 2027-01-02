@@ -57,6 +57,8 @@ void Kids_calibrate(SDL_Surface* screen);
 void Kids_openAnbernic(SDL_Surface* screen);
 void Kids_pickColour(SDL_Surface* screen);
 void Kids_welcome(SDL_Surface* screen);
+// only draws, in the middle of the game list, what an empty one says. root: no games at all, not just an empty folder
+void Kids_noGames(SDL_Surface* screen, int root);
 int Kids_hasWelcome(void);
 void Kids_update(SDL_Surface* screen);
 void Kids_files(SDL_Surface* screen);
